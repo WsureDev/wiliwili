@@ -39,8 +39,8 @@ public:
 
     void setupCommonSetting();
 
-#ifdef WILI_NVIDIA_VIDEO
-    static void setupNvidiaVideo(brls::View* root);
+#ifdef WILI_D3D11_PROCESSOR
+    static void setupVideoProcessor(brls::View* root);
 #endif
 
     void setupSubtitle();

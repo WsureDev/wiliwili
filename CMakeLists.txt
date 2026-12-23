@@ -4,7 +4,6 @@ set(BOREALIS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/library/borealis)
 set(BOREALIS_LIBRARY ${BOREALIS_DIR}/library)
 
 # Include Platform common options
-# wiliwili only support PLATFORM_DESKTOP and PLATFORM_SWITCH
 # example: cmake -B build -DPLATFORM_DESKTOP=ON
 include(${BOREALIS_LIBRARY}/cmake/commonOption.cmake)
 
@@ -184,7 +183,7 @@ else ()
 endif ()
 
 # source cpp
-file(GLOB_RECURSE MAIN_SRC wiliwili/source/*.cpp)
+file(GLOB_RECURSE MAIN_SRC CONFIGURE_DEPENDS wiliwili/source/*.cpp)
 if (WIN32)
     configure_file("${CMAKE_SOURCE_DIR}/wiliwili/app_win32.rc.in" "${CMAKE_BINARY_DIR}/app_win32.rc")
     list(APPEND MAIN_SRC ${CMAKE_BINARY_DIR}/app_win32.rc)
@@ -204,28 +203,7 @@ add_subdirectory(library)
 # Main Target
 program_target(${PROJECT_NAME} "${MAIN_SRC}")
 
-# Driver APIs are loaded on demand. Other backends and 32-bit/ARM builds keep the stock render path.
-if (WIN32 AND PLATFORM_DESKTOP AND USE_D3D11 AND NOT MPV_SW_RENDER
-        AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
-    option(ENABLE_NVIDIA_VIDEO "Enable RTX Video Super Resolution and NVIDIA Optical Flow" ON)
-    if (ENABLE_NVIDIA_VIDEO)
-        option(NVIDIA_VIDEO_AUTO "Request VSR and optical flow by default in the NVIDIA build" OFF)
-        if (NVIDIA_VIDEO_AUTO)
-            target_compile_definitions(${PROJECT_NAME} PRIVATE WILI_NVIDIA_VIDEO_AUTO)
-            target_sources(${PROJECT_NAME} PRIVATE tests/nvidia_playback.cpp)
-            set_source_files_properties(tests/nvidia_playback.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
-            # The optional playback capture uses the encoder in static libwebp.
-            if (WebP_FOUND AND NOT DISABLE_WEBP)
-                find_library(SHARPYUV_LIBRARY NAMES sharpyuv)
-                if (SHARPYUV_LIBRARY)
-                    list(APPEND APP_PLATFORM_LIB ${SHARPYUV_LIBRARY})
-                endif ()
-            endif ()
-        endif ()
-        target_compile_definitions(${PROJECT_NAME} PRIVATE WILI_NVIDIA_VIDEO)
-        target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/library/nvof")
-    endif ()
-endif ()
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/VideoBackends.cmake)
 set_target_properties(${PROJECT_NAME} PROPERTIES
         CXX_STANDARD 17
         UNITY_BUILD ${BRLS_UNITY_BUILD}
@@ -233,7 +211,9 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
 set_source_files_properties(
         wiliwili/source/utils/config_helper.cpp
         wiliwili/source/view/mpv_core.cpp
-        wiliwili/source/view/nvidia_video.cpp
+        wiliwili/platform/windows/nvidia/nvidia_video.cpp
+        wiliwili/platform/windows/nvidia/provider.cpp
+        wiliwili/platform/android/android_video.cpp
         wiliwili/source/activity/setting_activity.cpp
         wiliwili/source/activity/dlna_activity.cpp
         PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)

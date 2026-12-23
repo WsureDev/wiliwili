@@ -113,21 +113,18 @@ void HomeRecommends::onCreate() {
 }
 
 void HomeRecommends::onRecommendVideoList(const bilibili::RecommendVideoListResultWrapper& originalResult) {
-    // 过滤up主
-    bilibili::RecommendVideoListResultWrapper result;
-    result.requestIndex = originalResult.requestIndex;
-    result.item.resize(originalResult.item.size());
-    if (ProgramConfig::instance().upFilter.empty()) {
-        std::copy(originalResult.item.begin(), originalResult.item.end(), result.item.begin());
-    } else {
-        auto it = std::copy_if(originalResult.item.begin(), originalResult.item.end(), result.item.begin(),
-                               [](const bilibili::RecommendVideoResult& r) {
-                                   return !ProgramConfig::instance().upFilter.count(r.owner.mid);
-                               });
-        result.item.resize(std::distance(result.item.begin(), it));
-    }
+    brls::Threading::sync([this, originalResult]() {
+        // Apply feed filters before creating cards, including when appending another page.
+        bilibili::RecommendVideoListResultWrapper result;
+        result.requestIndex = originalResult.requestIndex;
+        result.item.reserve(originalResult.item.size());
+        const auto& config = ProgramConfig::instance();
+        const bool filterAds = ProgramConfig::instance().getBoolOption(SettingItem::HOME_FILTER_ADS);
+        for (const auto& video : originalResult.item) {
+            if (wiliwili::filter::showRecommendation(filterAds, video.isPromotion(), video.owner.mid, config.upFilter))
+                result.item.push_back(video);
+        }
 
-    brls::Threading::sync([this, result]() {
         auto* datasource = dynamic_cast<DataSourceRecommendVideoList*>(recyclingGrid->getDataSource());
         if (datasource && result.requestIndex != 1) {
             brls::Logger::debug("refresh home recommends: auto load {}", result.requestIndex);

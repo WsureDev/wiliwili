@@ -8,6 +8,7 @@
 #include <vector>
 #include <string>
 #include <cstdlib>
+#include <memory>
 #include <fmt/format.h>
 #include <borealis/core/geometry.hpp>
 #include <borealis/core/singleton.hpp>
@@ -58,8 +59,11 @@ struct GLShader {
 #endif
 
 #include "utils/event_helper.hpp"
-#ifdef WILI_NVIDIA_VIDEO
-#include "view/nvidia_video.hpp"
+#ifdef WILI_D3D11_PROCESSOR
+#include "video/d3d11_processor.hpp"
+#endif
+#ifdef WILI_NATIVE_SURFACE
+#include "video/native_surface.hpp"
 #endif
 
 #ifdef MPV_BUNDLE_DLL
@@ -103,7 +107,7 @@ extern mpvGetPropertyStringFunc mpvGetPropertyString;
 extern mpvFreeNodeContentsFunc mpvFreeNodeContents;
 extern mpvSetOptionFunc mpvSetOption;
 extern mpvFreeFunc mpvFree;
-#ifdef WILI_NVIDIA_VIDEO
+#ifdef WILI_D3D11_PROCESSOR
 extern decltype(&mpv_render_context_get_info) mpvRenderContextGetInfo;
 #endif
 extern mpvRenderContextCreateFunc mpvRenderContextCreate;
@@ -145,11 +149,11 @@ public:
 
     ~MPVCore();
 
-#ifdef WILI_NVIDIA_VIDEO
-    void configureNvidiaVideo();
-    void setNvidiaSharpness(int percent);
-    void setNvidiaTargetFps(unsigned fps);
-    std::string nvidiaVideoStatus() const;
+#ifdef WILI_D3D11_PROCESSOR
+    void configureVideoProcessor();
+    void setVideoSharpness(int percent);
+    void setVideoTargetFps(unsigned fps);
+    std::string videoProcessorStatus() const;
 #endif
 
     /// Get MPV States
@@ -169,6 +173,8 @@ public:
     int64_t getVolume() const;
 
     bool isValid();
+
+    bool usesNativeVideoSurface() const;
 
     // todo: remove these sync function
     std::string getString(const std::string &key);
@@ -384,6 +390,8 @@ public:
     inline static std::string PLAYER_HWDEC_METHOD = "vita-copy";
 #elif defined(PS4)
     inline static std::string PLAYER_HWDEC_METHOD = "no";
+#elif defined(ANDROID)
+    inline static std::string PLAYER_HWDEC_METHOD = "mediacodec-copy";
 #else
     inline static std::string PLAYER_HWDEC_METHOD = "auto-safe";
 #endif
@@ -413,6 +421,10 @@ public:
     inline static double VIDEO_GAMMA      = 0;
 
 private:
+#ifdef WILI_NATIVE_SURFACE
+    std::unique_ptr<wiliwili::video::NativeSurface> nativeSurface;
+    bool surfaceRestartPending = false;
+#endif
     mpv_handle *mpv                 = nullptr;
     mpv_render_context *mpv_context = nullptr;
     brls::Rect rect                 = {0, 0, 1920, 1080};
@@ -444,16 +456,16 @@ private:
         {MPV_RENDER_PARAM_INVALID, nullptr},
     };
 #elif defined(BOREALIS_USE_D3D11)
-#ifdef WILI_NVIDIA_VIDEO
-    std::unique_ptr<wiliwili::video::NvidiaVideo> nvidiaVideo;
-    wiliwili::video::Playback nvidiaPlayback;
+#ifdef WILI_D3D11_PROCESSOR
+    std::unique_ptr<wiliwili::video::D3D11Processor> videoProcessor;
+    wiliwili::video::Playback processorPlayback;
     double estimatedFps = 0;
     bool buffering = false;
     bool flowOwnsTiming = false;
-    unsigned nvidiaFrameLimit = 0;
-    void syncNvidiaLimit(unsigned fps);
+    unsigned processorFrameLimit = 0;
+    void syncProcessorLimit(unsigned fps);
     bool restoreInterpolation = false;
-    bool drawNvidiaVideo(ID3D11Texture2D* output);
+    bool drawProcessedVideo(ID3D11Texture2D* output);
     void syncMpvInterpolation(bool active);
 #endif
     mpv_d3d11_fbo mpv_fbo{};
@@ -522,6 +534,7 @@ private:
     void uninitializeVideo();
 
     void init();
+    void initializeRenderContext();
 
     void clean();
 

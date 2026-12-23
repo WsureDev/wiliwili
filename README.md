@@ -192,8 +192,11 @@ PC客户端支持切换硬件解码、秒开流畅适合老电脑、支持鼠标
 
 ### 代码分支
 
-主分支 yoga 为最新版本的代码  
-开发分支 dev 为正在开发中的代码，任何新的 PR 都需要向 dev 分支提交
+本 fork 在 `base` 合并了 `archive/nvidia-pc-20261224` 和 `archive/android-port-20261223`。
+首页广告过滤和直播分区屏蔽在各平台共用，可从「设置 → 屏蔽设置」修改，刷新推荐页后生效。
+参阅[平台分层与测试](docs/platforms.md)、[Windows NVIDIA 构建](docs/nvidia-video.md)和 [Android 构建](scripts/android/README.md)。
+
+上游项目的稳定分支为 `yoga`，开发分支为 `dev`。向上游贡献时请以其开发分支为目标。
 
 <br>
 
@@ -201,7 +204,7 @@ PC客户端支持切换硬件解码、秒开流畅适合老电脑、支持鼠标
 
 ```shell
 # 拉取代码
-git clone --recursive https://github.com/xfangfang/wiliwili.git
+git clone --recursive --branch base https://github.com/WsureDev/wiliwili.git
 cd wiliwili
 ```
 

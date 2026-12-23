@@ -11,6 +11,7 @@
 #include <unordered_set>
 #include <nlohmann/json.hpp>
 #include "analytics.h"
+#include "domain/content_filter.hpp"
 #include "borealis/core/singleton.hpp"
 #include "borealis/core/logger.hpp"
 
@@ -48,10 +49,12 @@ enum class SettingItem {
     PLAYER_INMEMORY_CACHE,
     PLAYER_HWDEC,
     PLAYER_HWDEC_CUSTOM,
+#ifdef WILI_NVIDIA_VIDEO
     PLAYER_NVIDIA_VSR,
     PLAYER_NVIDIA_SHARPNESS,
     PLAYER_NVIDIA_FLOW,
     PLAYER_NVIDIA_TARGET_FPS,
+#endif
     PLAYER_EXIT_FULLSCREEN_ON_END,
     PLAYER_WINDOW_FULLSCREEN_ON_APP_FULLSCREEN, // 应用内全屏时同步切换窗口全屏
     PLAYER_DEFAULT_SPEED,
@@ -107,6 +110,10 @@ enum class SettingItem {
     HTTP_CONNECTION_TIMEOUT,
     HTTP_DNS_CACHE_TIMEOUT,
     UP_FILTER,
+    HOME_FILTER_ADS,
+    LIVE_PARENT_AREA_FILTER,
+    LIVE_AREA_FILTER,
+    LIVE_AREA_CATALOG,
     LIVE_DANMAKU_FILTER_LEVEL,
     LIVE_SIDEBAR_DANMAKU_COUNT, // 直播间侧边栏弹幕数量上限
     SHORTCUT_REFRESH, // 刷新快捷键
@@ -312,8 +319,13 @@ public:
     std::string httpProxy;
     std::string httpsProxy;
     std::unordered_set<uint64_t> upFilter; // 此列表中的up主在推荐页面将不显示
+    wiliwili::filter::LiveAreas liveAreas;
 
-    static std::unordered_map<SettingItem, ProgramOption> SETTING_MAP;
+    using OptionMap = std::unordered_map<SettingItem, ProgramOption>;
+    static OptionMap SETTING_MAP;
+#ifdef WILI_D3D11_PROCESSOR
+    static OptionMap videoProcessorOptions();
+#endif
 };
 
 inline void to_json(nlohmann::json& nlohmann_json_j, const ProgramConfig& nlohmann_json_t) {

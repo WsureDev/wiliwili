@@ -3,6 +3,21 @@
   "github": "https://github.com/xfangfang/wiliwili",
   "github_release": "https://github.com/xfangfang/wiliwili/releases/latest",
   "setting": {
+    "content_filter": {
+      "tab": "屏蔽设置",
+      "ads": "过滤首页广告和推广",
+      "header": "直播分区屏蔽",
+      "hint": "勾选的分区会从直播推荐中隐藏。屏蔽大区会同时隐藏全部子分区。刷新推荐页后生效。",
+      "refresh": "重新获取分区列表",
+      "idle": "尚未获取直播分区",
+      "select": "选择直播大区",
+      "loading": "正在获取…",
+      "fetching": "正在获取直播分区…",
+      "empty": "暂未获取到直播分区，请重试。",
+      "failed": "获取失败，请重试。已有缓存仍可编辑。",
+      "summary": "已加载 {} 个大区、{} 个子分区，修改后自动保存",
+      "block": "屏蔽整个「{}」大区"
+    },
     "quit_hint": "设置的内容将在下次启动后生效",
     "app": {
       "tab": "应用设置",
@@ -19,6 +34,7 @@
         "nvidia_header": "补帧与超分",
         "nvidia_flow": "NVIDIA 光流补帧",
         "nvidia_target": "补帧目标帧率",
+        "native_surface_filters_hint": "硬解直出不支持着色器和画面滤镜。如需使用，请关闭硬件解码。",
         "auto_play": "视频详情页直接播放",
         "auto_fullscreen": "进入播放页后自动全屏",
         "exit_fullscreen": "播放结束时自动退出全屏",

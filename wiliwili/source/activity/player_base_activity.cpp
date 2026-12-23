@@ -461,12 +461,19 @@ void BasePlayerActivity::updateVideoLink() {
 }
 
 void BasePlayerActivity::setVideoQuality() {
+#if defined(ANDROID) && !defined(NDEBUG)
+    brls::Logger::info("WiliwiliQuality open choices={} depth={}",
+        this->videoUrlResult.accept_description.size(), brls::Application::getActivitiesStack().size());
+#endif
     if (this->videoUrlResult.accept_description.empty()) return;
 
     auto* dropdown = new BaseDropdown(
         "wiliwili/player/quality"_i18n,
         [this](int selected) {
             int code                           = this->videoUrlResult.accept_quality[selected];
+#if defined(ANDROID) && !defined(NDEBUG)
+            brls::Logger::info("WiliwiliQuality selected index={} code={}", selected, code);
+#endif
 #ifdef __PSV__
             if (code > 64) {
                 code = 64;

@@ -41,8 +41,8 @@ void VideoProfile::update() {
     labelVideoCodec->setText(mpvCore->getString("video-codec"));
     labelVideoPixel->setText(mpvCore->getString("video-params/pixelformat"));
     auto hw = mpvCore->getString("hwdec-current");
-#ifdef WILI_NVIDIA_VIDEO
-    auto enhancement = mpvCore->nvidiaVideoStatus();
+#ifdef WILI_D3D11_PROCESSOR
+    auto enhancement = mpvCore->videoProcessorStatus();
     if (!enhancement.empty()) hw += " | " + enhancement;
 #endif
     labelVideoHW->setText(hw);

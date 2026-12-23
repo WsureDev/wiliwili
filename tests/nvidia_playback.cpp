@@ -73,7 +73,7 @@ public:
             completed = !mpv.mpv_error_code && time >= 14.8;
             brls::Logger::info("NVIDIA demo finished at {:.2f}s, mpv error={}, drops {}/{} | {}", time,
                                mpv.mpv_error_code, mpv.getInt("decoder-frame-drop-count"), mpv.getInt("frame-drop-count"),
-                               mpv.nvidiaVideoStatus());
+                               mpv.videoProcessorStatus());
             brls::Application::quit();
             return;
         }
@@ -83,7 +83,7 @@ public:
             auto& conf = ProgramConfig::instance();
             conf.setSettingItem(SettingItem::PLAYER_NVIDIA_VSR, next != 0, false);
             conf.setSettingItem(SettingItem::PLAYER_NVIDIA_FLOW, next == 2 || next == 3, false);
-            mpv.configureNvidiaVideo();
+            mpv.configureVideoProcessor();
         }
         phase = next;
         // Same physical rectangle calculation as a video on the details page, with a nonzero origin.
@@ -91,7 +91,7 @@ public:
         auto area = brls::Rect(x + (1 - scale) * width * 0.25f, y + (1 - scale) * height * 0.5f,
                                width * scale, height * scale);
         mpv.draw(area, 1);
-        auto status = mpv.nvidiaVideoStatus();
+        auto status = mpv.videoProcessorStatus();
         if (status.empty()) status = "Original";
         if (static_cast<int>(time) != lastLog) {
             lastLog = static_cast<int>(time);

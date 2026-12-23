@@ -28,6 +28,7 @@
 #include "fragment/search_hots.hpp"
 #include "fragment/search_history.hpp"
 #include "fragment/share_dialog.hpp"
+#include "fragment/settings_filter.hpp"
 
 #include "utils/config_helper.hpp"
 #include "utils/string_helper.hpp"
@@ -91,6 +92,7 @@ void Register::initCustomView() {
     brls::Application::registerXMLView("DynamicArticleView", DynamicArticleView::create);
 
     //     Register fragments
+    brls::Application::registerXMLView("SettingsFilter", SettingsFilter::create);
     brls::Application::registerXMLView("HomeTab", HomeTab::create);
     brls::Application::registerXMLView("DynamicTab", DynamicTab::create);
     brls::Application::registerXMLView("MineTab", MineTab::create);

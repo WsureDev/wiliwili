@@ -11,11 +11,14 @@ trap 'echo "Build failed at line $LINENO (exit $?)."' ERR
 
 for tool in g++ tee; do command -v "$tool" >/dev/null || { echo "Missing $tool"; exit 1; }; done
 [[ $(g++ -dumpmachine) == x86_64-w64-mingw32 ]] || { echo "Requires the x86_64 MinGW compiler."; exit 1; }
-echo "Running scheduler, shader and Direct3D 11 tests..."
+echo "Running shared filters, live sources, scheduler, shader and Direct3D 11 tests..."
+g++ -std=c++17 -O2 -static -I wiliwili/include -I wiliwili/include/api \
+    -I library/borealis/library/include/borealis/extern tests/content_filter.cpp -o "$out/content-filter.exe"
+"$out/content-filter.exe"
 g++ -std=c++17 -O2 -static -I wiliwili/include tests/nvidia_video_policy.cpp -o "$out/policy.exe"
 "$out/policy.exe"
 g++ -std=c++17 -O2 -static -DWILI_NVIDIA_VIDEO -I wiliwili/include -I library/nvof \
-    tests/nvidia_video_smoke.cpp wiliwili/source/view/nvidia_video.cpp -ld3d11 -ld3dcompiler_47 \
+    tests/nvidia_video_smoke.cpp wiliwili/platform/windows/nvidia/nvidia_video.cpp -ld3d11 -ld3dcompiler_47 \
     -o "$out/nvidia-video-test.exe"
 test_rc=0
 "$out/nvidia-video-test.exe" || test_rc=$?

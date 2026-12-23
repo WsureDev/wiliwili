@@ -58,6 +58,14 @@ bool PlayerSetting::isTranslucent() { return true; }
 brls::View* PlayerSetting::getDefaultFocus() { return this->settings->getDefaultFocus(); }
 
 void PlayerSetting::setupCustomShaders() {
+    if (MPVCore::instance().usesNativeVideoSurface()) {
+        auto* hint = new brls::Label();
+        hint->setText("wiliwili/setting/app/playback/native_surface_filters_hint"_i18n);
+        hint->setFontSize(16);
+        hint->setMargins(10, 10, 10, 10);
+        shaderBox->addView(hint);
+        return;
+    }
     if (!ShaderHelper::instance().isAvailable()) {
         auto* cell = new brls::RadioCell();
         cell->title->setText("wiliwili/player/setting/common/wiki"_i18n);
@@ -113,46 +121,6 @@ void PlayerSetting::setupCustomShaders() {
         shaderBox->addView(cell);
     }
 }
-
-#ifdef WILI_NVIDIA_VIDEO
-void PlayerSetting::setupNvidiaVideo(brls::View* root) {
-    auto& conf = ProgramConfig::instance();
-    if (auto* header = root->getView("setting/video/nvidia_header")) header->setVisibility(brls::Visibility::VISIBLE);
-    if (auto* box = root->getView("setting/video/nvidia_box")) box->setVisibility(brls::Visibility::VISIBLE);
-    // Older themes can contain switches without the new group or selectors.
-    auto bind = [root, &conf](const char* toggleId, const char* selectorId, const std::string& title,
-                              const std::string& optionTitle, SettingItem toggle, SettingItem setting) {
-        auto* cell = dynamic_cast<BiliSelectorCell*>(root->getView(selectorId));
-        if (cell) {
-            auto option = conf.getOptionData(setting);
-            cell->setVisibility(conf.getBoolOption(toggle) ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
-            cell->init(optionTitle, option.optionList, conf.getIntOptionIndex(setting), [setting, option](int index) {
-                const int value = option.rawOptionList.at(index);
-                ProgramConfig::instance().setSettingItem(setting, value);
-                if (setting == SettingItem::PLAYER_NVIDIA_TARGET_FPS)
-                    MPVCore::instance().setNvidiaTargetFps(value);
-                else
-                    MPVCore::instance().setNvidiaSharpness(value);
-                return true;
-            });
-        }
-        if (auto* button = dynamic_cast<brls::BooleanCell*>(root->getView(toggleId))) {
-            button->setVisibility(brls::Visibility::VISIBLE);
-            button->init(title, conf.getBoolOption(toggle), [toggle, cell](bool enabled) {
-                ProgramConfig::instance().setSettingItem(toggle, enabled);
-                if (cell) cell->setVisibility(enabled ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
-                MPVCore::instance().configureNvidiaVideo();
-            });
-        }
-    };
-    bind("setting/video/nvidia_flow", "setting/video/nvidia_target",
-         "wiliwili/setting/app/playback/nvidia_flow"_i18n, "wiliwili/setting/app/playback/nvidia_target"_i18n,
-         SettingItem::PLAYER_NVIDIA_FLOW, SettingItem::PLAYER_NVIDIA_TARGET_FPS);
-    bind("setting/video/nvidia_vsr", "setting/video/nvidia_sharpness",
-         "wiliwili/setting/app/playback/nvidia_vsr"_i18n, "wiliwili/setting/app/playback/nvidia_sharpness"_i18n,
-         SettingItem::PLAYER_NVIDIA_VSR, SettingItem::PLAYER_NVIDIA_SHARPNESS);
-}
-#endif
 
 void PlayerSetting::setupCommonSetting() {
     auto& conf  = ProgramConfig::instance();
@@ -321,12 +289,8 @@ void PlayerSetting::setupCommonSetting() {
     btnOnTopMode->setVisibility(brls::Visibility::GONE);
 #endif
 
-#ifdef WILI_NVIDIA_VIDEO
-    setupNvidiaVideo(this);
-    for (const char* id : {"setting/video/nvidia_flow", "setting/video/nvidia_target",
-                           "setting/video/nvidia_vsr", "setting/video/nvidia_sharpness"}) {
-        if (auto* cell = getView(id)) registerHideBackground(cell);
-    }
+#ifdef WILI_D3D11_PROCESSOR
+    setupVideoProcessor(this);
 #endif
     btnEqualizerReset->registerClickAction([this](View* view) {
         btnEqualizerBrightness->slider->setProgress(0.5f);
@@ -348,6 +312,10 @@ void PlayerSetting::setupCommonSetting() {
                           MPVCore::instance().getGamma());
     setupEqualizerSetting(btnEqualizerHue, "wiliwili/player/setting/equalizer/hue"_i18n, SettingItem::PLAYER_HUE,
                           MPVCore::instance().getHue());
+    if (MPVCore::instance().usesNativeVideoSurface()) {
+        this->getView("setting/equalizer/header")->setVisibility(brls::Visibility::GONE);
+        this->getView("setting/equalizer/box")->setVisibility(brls::Visibility::GONE);
+    }
 }
 
 void PlayerSetting::setupEqualizerSetting(brls::SliderCell* cell, const std::string& title, SettingItem item,

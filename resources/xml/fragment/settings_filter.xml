@@ -1,0 +1,16 @@
+<brls:Box
+        width="auto" height="auto" axis="column" grow="1"
+        paddingLeft="@style/brls/tab_frame/content_padding_sides"
+        paddingRight="@style/brls/tab_frame/content_padding_sides"
+        paddingTop="10" paddingBottom="10">
+    <brls:BooleanCell id="filter/ads"/>
+    <brls:Header title="@i18n/wiliwili/setting/content_filter/header" marginTop="15"/>
+    <brls:Label text="@i18n/wiliwili/setting/content_filter/hint"
+                fontSize="16" marginBottom="10"/>
+    <brls:DetailCell id="filter/refresh" title="@i18n/wiliwili/setting/content_filter/refresh"/>
+    <brls:Label id="filter/status" text="@i18n/wiliwili/setting/content_filter/idle" fontSize="16" marginTop="10" marginBottom="10"/>
+    <SelectorCell id="filter/parent"/>
+    <brls:ScrollingFrame id="filter/scroll" grow="1" minHeight="240" scrollingBehavior="centered">
+        <brls:Box id="filter/areas" width="auto" height="auto" axis="column"/>
+    </brls:ScrollingFrame>
+</brls:Box>

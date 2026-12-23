@@ -118,6 +118,14 @@
                 </brls:ScrollingFrame>
             </Tab>
 
+            <Tab label="@i18n/wiliwili/setting/content_filter/tab"
+                 style="inline"
+                 icon="@res/svg/setting_ui.svg"
+                 iconActivate="@res/svg/setting_ui_active.svg"
+                 fontSize="22">
+                <SettingsFilter width="auto" height="auto" grow="1"/>
+            </Tab>
+
             <Tab label="@i18n/wiliwili/setting/app/ui/header"
                  style="inline"
                  icon="@res/svg/setting_ui.svg"

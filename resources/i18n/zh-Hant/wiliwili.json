@@ -3,6 +3,21 @@
   "github": "https://github.com/xfangfang/wiliwili",
   "github_release": "https://github.com/xfangfang/wiliwili/releases/latest",
   "setting": {
+    "content_filter": {
+      "tab": "封鎖設定",
+      "ads": "過濾首頁廣告和推廣",
+      "header": "直播分區封鎖",
+      "hint": "勾選的分區會從直播推薦中隱藏。封鎖大區會同時隱藏全部子分區。重新整理推薦頁後生效。",
+      "refresh": "重新取得分區清單",
+      "idle": "尚未取得直播分區",
+      "select": "選擇直播大區",
+      "loading": "載入中…",
+      "fetching": "正在取得直播分區…",
+      "empty": "暫未取得直播分區，請重試。",
+      "failed": "取得失敗，請重試。仍可編輯快取的清單。",
+      "summary": "已載入 {} 個大區、{} 個子分區，修改後自動儲存",
+      "block": "封鎖整個「{}」大區"
+    },
     "quit_hint": "設定的內容將在下次啟動後生效",
     "app": {
       "tab": "應用設定",

@@ -3,6 +3,21 @@
   "github": "https://github.com/xfangfang/wiliwili",
   "github_release": "https://github.com/xfangfang/wiliwili/releases/latest",
   "setting": {
+    "content_filter": {
+      "tab": "Filters",
+      "ads": "Hide ads and promotions on Home",
+      "header": "Live categories",
+      "hint": "Hide selected categories from live recommendations. Selecting a category hides all its subcategories. Refresh the feed to apply changes.",
+      "refresh": "Refresh categories",
+      "idle": "No categories loaded",
+      "select": "Select category",
+      "loading": "Loading…",
+      "fetching": "Loading live categories…",
+      "empty": "No categories found. Try again.",
+      "failed": "Could not load categories. You can still edit the cached list.",
+      "summary": "{} categories and {} subcategories loaded. Changes are saved automatically.",
+      "block": "Hide all of {}"
+    },
     "quit_hint": "You are about to exit the application. The settings will take effect after the next startup",
     "app": {
       "tab": "App",
@@ -19,6 +34,7 @@
         "nvidia_header": "Frame interpolation and upscaling",
         "nvidia_flow": "NVIDIA Optical Flow",
         "nvidia_target": "Target frame rate",
+        "native_surface_filters_hint": "Shaders and picture adjustments are unavailable with direct hardware output. Turn off hardware decoding to use them.",
         "auto_play": "Auto-play on video detail page",
         "auto_fullscreen": "Auto fullscreen when entering player",
         "exit_fullscreen": "Exit full screen at the end of playback",

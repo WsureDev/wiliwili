@@ -116,8 +116,14 @@ public:
     int is_followed{};
     RecommendReasonResult rcmd_reason;
     BusinessInfo business_info; // 广告
+    bool is_promoted = false;
+    bool isPromotion() const {
+        return is_promoted || business_info.is_ad || business_info.is_ad_video;
+    }
 };
 inline void from_json(const nlohmann::json& nlohmann_json_j, RecommendVideoResult& nlohmann_json_t) {
+    auto business = nlohmann_json_j.find("business_info");
+    nlohmann_json_t.is_promoted = business != nlohmann_json_j.end() && business->is_object() && !business->empty();
     if (nlohmann_json_j.contains("rcmd_reason") && !nlohmann_json_j.at("rcmd_reason").is_null()) {
         nlohmann_json_j.at("rcmd_reason").get_to(nlohmann_json_t.rcmd_reason);
     }

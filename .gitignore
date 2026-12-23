@@ -20,6 +20,9 @@ repo/
 .DS_Store
 /winrt/AppxManifest.xml
 libromfs-generator
+libromfs-generator.exe
+/scripts/android/jniLibs/
+/app/platform/android/app/src/main/jniLibs/
 build-*
 !build-nvidia.cmd
 android-project

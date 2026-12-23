@@ -14,6 +14,8 @@
 #include "utils/crash_helper.hpp"
 #include "view/mpv_core.hpp"
 
+using namespace brls::literals;
+
 #ifdef MPV_BUNDLE_DLL
 mpvSetOptionStringFunc mpvSetOptionString;
 mpvObservePropertyFunc mpvObserveProperty;
@@ -35,7 +37,7 @@ mpvRenderContextSetUpdateCallbackFunc mpvRenderContextSetUpdateCallback;
 mpvRenderContextRenderFunc mpvRenderContextRender;
 mpvRenderContextReportSwapFunc mpvRenderContextReportSwap;
 mpvRenderContextUpdateFunc mpvRenderContextUpdate;
-#ifdef WILI_NVIDIA_VIDEO
+#ifdef WILI_D3D11_PROCESSOR
 decltype(&mpv_render_context_get_info) mpvRenderContextGetInfo = nullptr;
 #endif
 mpvRenderContextFreeFunc mpvRenderContextFree;
@@ -51,7 +53,7 @@ mpvClientApiVersionFunc mpvClientApiVersion;
 #define SHADER_PRECISION "precision mediump float;\n"
 #elif defined(USE_GLES3)
 #define SHADER_VERSION "#version 300 es\n"
-#define SHADER_PRECISION "precision mediump float;\n"
+#define SHADER_PRECISION "precision highp float;\n"
 #else
 #define SHADER_VERSION "#version 150 core\n"
 #define SHADER_PRECISION ""
@@ -207,6 +209,9 @@ static inline float aspectConverter(const std::string &value) {
 
 void MPVCore::on_update(void *self) {
     brls::sync([]() {
+        if (!MPVCore::instance().getContext()) {
+            return;
+        }
         uint64_t flags = mpvRenderContextUpdate(MPVCore::instance().getContext());
 #if defined(MPV_NO_FB) || defined(BOREALIS_USE_DEKO3D) || defined(BOREALIS_USE_D3D11)
         // 直接绘制到屏幕上，需要屏幕每刷新一次绘制一次，在 MPVCore 的绘制函数内部处理
@@ -256,7 +261,7 @@ void initMpvProc(Module dll, fnGetProcAddress pGetProcAddress) {
     mpvFree                = (mpvFreeFunc)pGetProcAddress(dll, "mpv_free");
     mpvRenderContextCreate = (mpvRenderContextCreateFunc)pGetProcAddress(dll, "mpv_render_context_create");
     mpvRenderContextUpdate = (mpvRenderContextUpdateFunc)pGetProcAddress(dll, "mpv_render_context_update");
-#ifdef WILI_NVIDIA_VIDEO
+#ifdef WILI_D3D11_PROCESSOR
     mpvRenderContextGetInfo =
         (decltype(mpvRenderContextGetInfo))pGetProcAddress(dll, "mpv_render_context_get_info");
 #endif
@@ -271,7 +276,7 @@ void initMpvProc(Module dll, fnGetProcAddress pGetProcAddress) {
 
 MPVCore::MPVCore() {
 #if defined(MPV_BUNDLE_DLL)
-#ifdef WILI_NVIDIA_VIDEO
+#ifdef WILI_D3D11_PROCESSOR
     // Avoid loading an older pre-D3D11 libmpv from the developer's MSYS2 PATH.
     HMODULE hMpv = ::LoadLibraryExW(L"libmpv-2.dll", nullptr,
                                     LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -309,141 +314,7 @@ MPVCore::MPVCore() {
     });
 }
 
-void MPVCore::init() {
-    setlocale(LC_NUMERIC, "C");
-    this->mpv = mpvCreate();
-    if (!mpv) {
-        brls::fatal("Error Create mpv Handle");
-    }
-    std::string confDir = ProgramConfig::instance().getConfigDir();
-    // misc
-    mpvSetOptionString(mpv, "config", "yes");
-    mpvSetOptionString(mpv, "config-dir", confDir.c_str());
-#ifdef WILI_NVIDIA_VIDEO_AUTO
-    // Only the isolated demo directory is used for test options and shader profiles.
-    if (ProgramConfig::NVIDIA_DEMO) mpvSetOptionString(mpv, "load-scripts", "no");
-#endif
-    mpvSetOptionString(mpv, "gpu-shader-cache-dir", fmt::format("{}/cache", confDir).c_str());
-    mpvSetOptionString(mpv, "ytdl", "no");
-    mpvSetOptionString(mpv, "audio-channels", "stereo");
-    mpvSetOptionString(mpv, "idle", "yes");
-    mpvSetOptionString(mpv, "loop-file", "no");
-    mpvSetOptionString(mpv, "osd-level", "0");
-    mpvSetOptionString(mpv, "video-timing-offset", "0");  // 60fps
-    mpvSetOptionString(mpv, "keep-open", "yes");
-    mpvSetOptionString(mpv, "hr-seek", "yes");
-    mpvSetOptionString(mpv, "reset-on-next-file", "speed,pause");
-    mpvSetOptionString(mpv, "vo", "libmpv");
-    mpvSetOptionString(mpv, "pulse-latency-hacks", "no");
-
-    mpvSetOption(mpv, "brightness", MPV_FORMAT_DOUBLE, &MPVCore::VIDEO_BRIGHTNESS);
-    mpvSetOption(mpv, "contrast", MPV_FORMAT_DOUBLE, &MPVCore::VIDEO_CONTRAST);
-    mpvSetOption(mpv, "saturation", MPV_FORMAT_DOUBLE, &MPVCore::VIDEO_SATURATION);
-    mpvSetOption(mpv, "hue", MPV_FORMAT_DOUBLE, &MPVCore::VIDEO_HUE);
-    mpvSetOption(mpv, "gamma", MPV_FORMAT_DOUBLE, &MPVCore::VIDEO_GAMMA);
-
-    if (MPVCore::LOW_QUALITY) {
-        // Less cpu cost
-        brls::Logger::info("lavc: skip loop filter and set fast decode");
-        mpvSetOptionString(mpv, "vd-lavc-skiploopfilter", "all");
-        mpvSetOptionString(mpv, "vd-lavc-fast", "yes");
-        if (mpvClientApiVersion() >= MPV_MAKE_VERSION(2, 2)) {
-            mpvSetOptionString(mpv, "profile", "fast");
-        } else {
-            mpvSetOptionString(mpv, "scale", "bilinear");
-            mpvSetOptionString(mpv, "dscale", "bilinear");
-            mpvSetOptionString(mpv, "dither", "no");
-            mpvSetOptionString(mpv, "correct-downscaling", "no");
-            mpvSetOptionString(mpv, "linear-downscaling", "no");
-            mpvSetOptionString(mpv, "sigmoid-upscaling", "no");
-            mpvSetOptionString(mpv, "hdr-compute-peak", "no");
-            mpvSetOptionString(mpv, "allow-delayed-peak-detect", "yes");
-        }
-    }
-
-    if (MPVCore::INMEMORY_CACHE) {
-        // cache
-        brls::Logger::info("set memory cache: {}MB", MPVCore::INMEMORY_CACHE);
-        mpvSetOptionString(mpv, "demuxer-max-bytes", fmt::format("{}MiB", MPVCore::INMEMORY_CACHE).c_str());
-        mpvSetOptionString(mpv, "demuxer-max-back-bytes", fmt::format("{}MiB", MPVCore::INMEMORY_CACHE / 2).c_str());
-    } else {
-        mpvSetOptionString(mpv, "cache", "no");
-    }
-
-    // hardware decoding
-    if (HARDWARE_DEC) {
-        mpvSetOptionString(mpv, "hwdec", PLAYER_HWDEC_METHOD.c_str());
-        brls::Logger::info("MPV hardware decode: {}", PLAYER_HWDEC_METHOD);
-    } else {
-        mpvSetOptionString(mpv, "hwdec", "no");
-    }
-
-    // Making the loading process faster
-#if defined(__SWITCH__)
-    mpvSetOptionString(mpv, "vd-lavc-dr", "no");
-    mpvSetOptionString(mpv, "vd-lavc-threads", "4");
-    // This should fix random crash, but I don't know why.
-    mpvSetOptionString(mpv, "opengl-glfinish", "yes");
-#elif defined(PS4)
-    mpvSetOptionString(mpv, "vd-lavc-threads", "6");
-#elif defined(__PSV__)
-    mpvSetOptionString(mpv, "vd-lavc-threads", "4");
-    mpvSetOptionString(mpv, "fbo-format", "rgba8");
-
-    // Fix vo_wait_frame() cannot be wakeup
-    mpvSetOptionString(mpv, "video-latency-hacks", "yes");
-#endif
-    // 过低的值可能导致部分直播流无法正确播放
-    mpvSetOptionString(mpv, "demuxer-lavf-analyzeduration", "0.4");
-    mpvSetOptionString(mpv, "demuxer-lavf-probescore", "24");
-
-    // log
-    // mpvSetOptionString(mpv, "msg-level", "ffmpeg=trace");
-    // mpvSetOptionString(mpv, "msg-level", "all=no");
-    if (MPVCore::TERMINAL) {
-        mpvSetOptionString(mpv, "terminal", "yes");
-        if (brls::Logger::getLogLevel() >= brls::LogLevel::LOG_DEBUG) {
-            mpvSetOptionString(mpv, "msg-level", "all=v");
-        }
-    }
-
-    if (mpvInitialize(mpv) < 0) {
-        mpvTerminateDestroy(mpv);
-        brls::fatal("Could not initialize mpv context");
-    }
-
-    // set observe properties
-    check_error(mpvObserveProperty(mpv, 1, "core-idle", MPV_FORMAT_FLAG));
-    check_error(mpvObserveProperty(mpv, 2, "eof-reached", MPV_FORMAT_FLAG));
-    check_error(mpvObserveProperty(mpv, 3, "duration", MPV_FORMAT_INT64));
-    check_error(mpvObserveProperty(mpv, 4, "playback-time", MPV_FORMAT_DOUBLE));
-    check_error(mpvObserveProperty(mpv, 5, "cache-speed", MPV_FORMAT_INT64));
-    check_error(mpvObserveProperty(mpv, 6, "percent-pos", MPV_FORMAT_DOUBLE));
-    check_error(mpvObserveProperty(mpv, 7, "paused-for-cache", MPV_FORMAT_FLAG));
-    //    check_error(mpvObserveProperty(mpv, 8, "demuxer-cache-time", MPV_FORMAT_DOUBLE));
-    //    check_error(mpvObserveProperty(mpv, 9, "demuxer-cache-state", MPV_FORMAT_NODE));
-    check_error(mpvObserveProperty(mpv, 10, "speed", MPV_FORMAT_DOUBLE));
-    check_error(mpvObserveProperty(mpv, 11, "volume", MPV_FORMAT_INT64));
-    check_error(mpvObserveProperty(mpv, 12, "pause", MPV_FORMAT_FLAG));
-    check_error(mpvObserveProperty(mpv, 13, "playback-abort", MPV_FORMAT_FLAG));
-    check_error(mpvObserveProperty(mpv, 14, "seeking", MPV_FORMAT_FLAG));
-    check_error(mpvObserveProperty(mpv, 15, "hwdec-current", MPV_FORMAT_STRING));
-    check_error(mpvObserveProperty(mpv, 16, "path", MPV_FORMAT_STRING));
-    check_error(mpvObserveProperty(mpv, 17, "brightness", MPV_FORMAT_DOUBLE));
-    check_error(mpvObserveProperty(mpv, 18, "contrast", MPV_FORMAT_DOUBLE));
-    check_error(mpvObserveProperty(mpv, 19, "saturation", MPV_FORMAT_DOUBLE));
-    check_error(mpvObserveProperty(mpv, 20, "gamma", MPV_FORMAT_DOUBLE));
-    check_error(mpvObserveProperty(mpv, 21, "hue", MPV_FORMAT_DOUBLE));
-#ifdef WILI_NVIDIA_VIDEO
-    // Cache stream metadata via mpv events; avoid round trips to the player core on every draw.
-    check_error(mpvObserveProperty(mpv, 22, "dwidth", MPV_FORMAT_INT64));
-    check_error(mpvObserveProperty(mpv, 23, "dheight", MPV_FORMAT_INT64));
-    check_error(mpvObserveProperty(mpv, 24, "container-fps", MPV_FORMAT_DOUBLE));
-    check_error(mpvObserveProperty(mpv, 25, "estimated-vf-fps", MPV_FORMAT_DOUBLE));
-    check_error(mpvObserveProperty(mpv, 26, "video-params/gamma", MPV_FORMAT_STRING));
-#endif
-
-    // init renderer params
+void MPVCore::initializeRenderContext() {
 #ifdef MPV_SW_RENDER
     mpv_render_param params[]{{MPV_RENDER_PARAM_API_TYPE, const_cast<char *>(MPV_RENDER_API_TYPE_SW)},
                               {MPV_RENDER_PARAM_INVALID, nullptr}};
@@ -518,12 +389,154 @@ void MPVCore::init() {
 
     if (mpvRenderContextCreate(&mpv_context, mpv, params) < 0) {
         mpvTerminateDestroy(mpv);
-        brls::fatal("failed to initialize mpv GL context");
+        brls::fatal("failed to initialize mpv render context");
     }
+    mpvRenderContextSetUpdateCallback(mpv_context, on_update, this);
+}
+
+void MPVCore::init() {
+    setlocale(LC_NUMERIC, "C");
+    this->mpv = mpvCreate();
+    if (!mpv) {
+        brls::fatal("Error Create mpv Handle");
+    }
+    std::string confDir = ProgramConfig::instance().getConfigDir();
+    // misc
+    mpvSetOptionString(mpv, "config", "yes");
+    mpvSetOptionString(mpv, "config-dir", confDir.c_str());
+#ifdef WILI_NVIDIA_VIDEO_AUTO
+    // Only the isolated demo directory is used for test options and shader profiles.
+    if (ProgramConfig::NVIDIA_DEMO) mpvSetOptionString(mpv, "load-scripts", "no");
+#endif
+    mpvSetOptionString(mpv, "gpu-shader-cache-dir", fmt::format("{}/cache", confDir).c_str());
+    mpvSetOptionString(mpv, "ytdl", "no");
+    mpvSetOptionString(mpv, "audio-channels", "stereo");
+    mpvSetOptionString(mpv, "idle", "yes");
+    mpvSetOptionString(mpv, "loop-file", "no");
+    mpvSetOptionString(mpv, "osd-level", "0");
+    mpvSetOptionString(mpv, "video-timing-offset", "0");  // 60fps
+    mpvSetOptionString(mpv, "keep-open", "yes");
+    mpvSetOptionString(mpv, "hr-seek", "yes");
+    mpvSetOptionString(mpv, "reset-on-next-file", "speed,pause");
+    mpvSetOptionString(mpv, "vo", "libmpv");
+    mpvSetOptionString(mpv, "pulse-latency-hacks", "no");
+
+    mpvSetOption(mpv, "brightness", MPV_FORMAT_DOUBLE, &MPVCore::VIDEO_BRIGHTNESS);
+    mpvSetOption(mpv, "contrast", MPV_FORMAT_DOUBLE, &MPVCore::VIDEO_CONTRAST);
+    mpvSetOption(mpv, "saturation", MPV_FORMAT_DOUBLE, &MPVCore::VIDEO_SATURATION);
+    mpvSetOption(mpv, "hue", MPV_FORMAT_DOUBLE, &MPVCore::VIDEO_HUE);
+    mpvSetOption(mpv, "gamma", MPV_FORMAT_DOUBLE, &MPVCore::VIDEO_GAMMA);
+
+    if (MPVCore::LOW_QUALITY) {
+        // Less cpu cost
+        brls::Logger::info("lavc: skip loop filter and set fast decode");
+        mpvSetOptionString(mpv, "vd-lavc-skiploopfilter", "all");
+        mpvSetOptionString(mpv, "vd-lavc-fast", "yes");
+        if (mpvClientApiVersion() >= MPV_MAKE_VERSION(2, 2)) {
+            mpvSetOptionString(mpv, "profile", "fast");
+        } else {
+            mpvSetOptionString(mpv, "scale", "bilinear");
+            mpvSetOptionString(mpv, "dscale", "bilinear");
+            mpvSetOptionString(mpv, "dither", "no");
+            mpvSetOptionString(mpv, "correct-downscaling", "no");
+            mpvSetOptionString(mpv, "linear-downscaling", "no");
+            mpvSetOptionString(mpv, "sigmoid-upscaling", "no");
+            mpvSetOptionString(mpv, "hdr-compute-peak", "no");
+            mpvSetOptionString(mpv, "allow-delayed-peak-detect", "yes");
+        }
+    }
+
+    if (MPVCore::INMEMORY_CACHE) {
+        // cache
+        brls::Logger::info("set memory cache: {}MB", MPVCore::INMEMORY_CACHE);
+        mpvSetOptionString(mpv, "demuxer-max-bytes", fmt::format("{}MiB", MPVCore::INMEMORY_CACHE).c_str());
+        mpvSetOptionString(mpv, "demuxer-max-back-bytes", fmt::format("{}MiB", MPVCore::INMEMORY_CACHE / 2).c_str());
+    } else {
+        mpvSetOptionString(mpv, "cache", "no");
+    }
+
+    // hardware decoding
+    std::string decoderMethod = PLAYER_HWDEC_METHOD;
+#ifdef WILI_NATIVE_SURFACE
+    nativeSurface = wiliwili::video::configureNativeOutput(mpv, HARDWARE_DEC, INMEMORY_CACHE > 0, decoderMethod);
+#endif
+    if (HARDWARE_DEC) {
+        check_error(mpvSetOptionString(mpv, "hwdec", decoderMethod.c_str()));
+        brls::Logger::info("MPV hardware decode: {}", decoderMethod);
+    } else {
+        mpvSetOptionString(mpv, "hwdec", "no");
+    }
+
+    // Making the loading process faster
+#if defined(__SWITCH__)
+    mpvSetOptionString(mpv, "vd-lavc-dr", "no");
+    mpvSetOptionString(mpv, "vd-lavc-threads", "4");
+    // This should fix random crash, but I don't know why.
+    mpvSetOptionString(mpv, "opengl-glfinish", "yes");
+#elif defined(PS4)
+    mpvSetOptionString(mpv, "vd-lavc-threads", "6");
+#elif defined(__PSV__)
+    mpvSetOptionString(mpv, "vd-lavc-threads", "4");
+    mpvSetOptionString(mpv, "fbo-format", "rgba8");
+
+    // Fix vo_wait_frame() cannot be wakeup
+    mpvSetOptionString(mpv, "video-latency-hacks", "yes");
+#endif
+    // 过低的值可能导致部分直播流无法正确播放
+    mpvSetOptionString(mpv, "demuxer-lavf-analyzeduration", "0.4");
+    mpvSetOptionString(mpv, "demuxer-lavf-probescore", "24");
+
+    // log
+    // mpvSetOptionString(mpv, "msg-level", "ffmpeg=trace");
+    // mpvSetOptionString(mpv, "msg-level", "all=no");
+    if (MPVCore::TERMINAL) {
+        mpvSetOptionString(mpv, "terminal", "yes");
+        if (brls::Logger::getLogLevel() >= brls::LogLevel::LOG_DEBUG) {
+            mpvSetOptionString(mpv, "msg-level", "all=v");
+        }
+    }
+
+    if (mpvInitialize(mpv) < 0) {
+        mpvTerminateDestroy(mpv);
+        brls::fatal("Could not initialize mpv context");
+    }
+
+    // set observe properties
+    check_error(mpvObserveProperty(mpv, 1, "core-idle", MPV_FORMAT_FLAG));
+    check_error(mpvObserveProperty(mpv, 2, "eof-reached", MPV_FORMAT_FLAG));
+    check_error(mpvObserveProperty(mpv, 3, "duration", MPV_FORMAT_INT64));
+    check_error(mpvObserveProperty(mpv, 4, "playback-time", MPV_FORMAT_DOUBLE));
+    check_error(mpvObserveProperty(mpv, 5, "cache-speed", MPV_FORMAT_INT64));
+    check_error(mpvObserveProperty(mpv, 6, "percent-pos", MPV_FORMAT_DOUBLE));
+    check_error(mpvObserveProperty(mpv, 7, "paused-for-cache", MPV_FORMAT_FLAG));
+    //    check_error(mpvObserveProperty(mpv, 8, "demuxer-cache-time", MPV_FORMAT_DOUBLE));
+    //    check_error(mpvObserveProperty(mpv, 9, "demuxer-cache-state", MPV_FORMAT_NODE));
+    check_error(mpvObserveProperty(mpv, 10, "speed", MPV_FORMAT_DOUBLE));
+    check_error(mpvObserveProperty(mpv, 11, "volume", MPV_FORMAT_INT64));
+    check_error(mpvObserveProperty(mpv, 12, "pause", MPV_FORMAT_FLAG));
+    check_error(mpvObserveProperty(mpv, 13, "playback-abort", MPV_FORMAT_FLAG));
+    check_error(mpvObserveProperty(mpv, 14, "seeking", MPV_FORMAT_FLAG));
+    check_error(mpvObserveProperty(mpv, 15, "hwdec-current", MPV_FORMAT_STRING));
+    check_error(mpvObserveProperty(mpv, 16, "path", MPV_FORMAT_STRING));
+    check_error(mpvObserveProperty(mpv, 17, "brightness", MPV_FORMAT_DOUBLE));
+    check_error(mpvObserveProperty(mpv, 18, "contrast", MPV_FORMAT_DOUBLE));
+    check_error(mpvObserveProperty(mpv, 19, "saturation", MPV_FORMAT_DOUBLE));
+    check_error(mpvObserveProperty(mpv, 20, "gamma", MPV_FORMAT_DOUBLE));
+    check_error(mpvObserveProperty(mpv, 21, "hue", MPV_FORMAT_DOUBLE));
+#ifdef WILI_D3D11_PROCESSOR
+    // Cache stream metadata via mpv events; avoid round trips to the player core on every draw.
+    check_error(mpvObserveProperty(mpv, 22, "dwidth", MPV_FORMAT_INT64));
+    check_error(mpvObserveProperty(mpv, 23, "dheight", MPV_FORMAT_INT64));
+    check_error(mpvObserveProperty(mpv, 24, "container-fps", MPV_FORMAT_DOUBLE));
+    check_error(mpvObserveProperty(mpv, 25, "estimated-vf-fps", MPV_FORMAT_DOUBLE));
+    check_error(mpvObserveProperty(mpv, 26, "video-params/gamma", MPV_FORMAT_STRING));
+#endif
+
+    if (!usesNativeVideoSurface()) initializeRenderContext();
 #ifdef BOREALIS_USE_D3D11
     wiliwili::initCrashDump();
-#ifdef WILI_NVIDIA_VIDEO
-    configureNvidiaVideo();
+#ifdef WILI_D3D11_PROCESSOR
+    configureVideoProcessor();
 #endif
 #endif
     brls::Logger::info("MPV Version: {}", mpvGetPropertyString(mpv, "mpv-version"));
@@ -533,8 +546,6 @@ void MPVCore::init() {
 
     // set event callback
     mpvSetWakeupCallback(mpv, on_wakeup, this);
-    // set render callback
-    mpvRenderContextSetUpdateCallback(mpv_context, on_update, this);
 
     focusSubscription = brls::Application::getWindowFocusChangedEvent()->subscribe([this](bool focus) {
 #ifdef WILI_NVIDIA_VIDEO_AUTO
@@ -574,10 +585,10 @@ MPVCore::~MPVCore() = default;
 #endif
 
 void MPVCore::clean() {
-#ifdef WILI_NVIDIA_VIDEO
-    syncNvidiaLimit(0);
-    nvidiaVideo.reset();
-    nvidiaPlayback = {};
+#ifdef WILI_D3D11_PROCESSOR
+    syncProcessorLimit(0);
+    videoProcessor.reset();
+    processorPlayback = {};
     estimatedFps = 0;
     flowOwnsTiming = restoreInterpolation = buffering = false;
 #endif
@@ -599,6 +610,9 @@ void MPVCore::clean() {
         mpvTerminateDestroy(this->mpv);
         this->mpv = nullptr;
     }
+#ifdef WILI_NATIVE_SURFACE
+    nativeSurface.reset();
+#endif
 }
 
 void MPVCore::restart() {
@@ -633,6 +647,11 @@ void MPVCore::uninitializeVideo() {
 }
 
 void MPVCore::initializeVideo() {
+#ifdef WILI_NATIVE_SURFACE
+    if (nativeSurface) {
+        return;
+    }
+#endif
 #if defined(BOREALIS_USE_OPENGL) && !defined(MPV_SW_RENDER)
     // Get default framebuffer
 #if defined(IOS)
@@ -722,11 +741,16 @@ void MPVCore::initializeVideo() {
 }
 
 void MPVCore::setFrameSize(brls::Rect r) {
-#ifdef WILI_NVIDIA_VIDEO
-    if (nvidiaVideo) nvidiaVideo->discardHistory();
+#ifdef WILI_D3D11_PROCESSOR
+    if (videoProcessor) videoProcessor->discardHistory();
 #endif
     rect = r;
     if (std::isnan(rect.getWidth()) || std::isnan(rect.getHeight())) return;
+#ifdef WILI_NATIVE_SURFACE
+    if (nativeSurface) {
+        return;
+    }
+#endif
 
 #ifdef MPV_SW_RENDER
 #ifdef BOREALIS_USE_D3D11
@@ -821,49 +845,57 @@ void MPVCore::setFrameSize(brls::Rect r) {
 #endif
 }
 
-bool MPVCore::isValid() { return mpv_context != nullptr; }
+bool MPVCore::isValid() {
+#ifdef WILI_NATIVE_SURFACE
+    if (nativeSurface) {
+        return mpv != nullptr;
+    }
+#endif
+    return mpv_context != nullptr;
+}
 
-#ifdef WILI_NVIDIA_VIDEO
-void MPVCore::configureNvidiaVideo() {
-    syncNvidiaLimit(0);
+bool MPVCore::usesNativeVideoSurface() const {
+#ifdef WILI_NATIVE_SURFACE
+    return nativeSurface != nullptr;
+#else
+    return false;
+#endif
+}
+
+#ifdef WILI_D3D11_PROCESSOR
+void MPVCore::configureVideoProcessor() {
+    syncProcessorLimit(0);
     syncMpvInterpolation(false);
-    nvidiaVideo.reset();
-    auto& conf = ProgramConfig::instance();
-    bool vsr = conf.getBoolOption(SettingItem::PLAYER_NVIDIA_VSR);
-    bool flow = conf.getBoolOption(SettingItem::PLAYER_NVIDIA_FLOW);
-    auto target = SettingItem::PLAYER_NVIDIA_TARGET_FPS;
-    setNvidiaTargetFps(flow ? conf.getOptionData(target).rawOptionList.at(conf.getIntOptionIndex(target)) : 0);
-    if (!vsr && !flow) return;
+    videoProcessor.reset();
 #ifdef MPV_BUNDLE_DLL
     if (!mpvRenderContextGetInfo) {
-        brls::Logger::warning("NVIDIA video disabled: libmpv has no render-context frame information");
+        brls::Logger::warning("Video processing disabled: libmpv has no render-context frame information");
         return;
     }
 #endif
-    const int sharpness = vsr ? conf.getIntOption(SettingItem::PLAYER_NVIDIA_SHARPNESS) : 0;
-    nvidiaVideo = std::make_unique<wiliwili::video::NvidiaVideo>(D3D11_CONTEXT->getDevice(), vsr, flow, sharpness);
-    brls::Logger::info("NVIDIA video settings: RTX VSR={}, sharpness={}%, optical flow={}, target={}",
-                       vsr, sharpness, flow, nvidiaPlayback.targetFps);
+    auto selected = wiliwili::video::createD3D11Processor(D3D11_CONTEXT->getDevice());
+    videoProcessor = std::move(selected.processor);
+    setVideoTargetFps(selected.targetFps);
 }
 
-void MPVCore::setNvidiaTargetFps(unsigned fps) {
-    nvidiaPlayback.targetFps = fps;
+void MPVCore::setVideoTargetFps(unsigned fps) {
+    processorPlayback.targetFps = fps;
 }
 
-void MPVCore::syncNvidiaLimit(unsigned fps) {
-    if (fps == nvidiaFrameLimit) return;
+void MPVCore::syncProcessorLimit(unsigned fps) {
+    if (fps == processorFrameLimit) return;
     auto limit = ProgramConfig::instance().getSettingItem(SettingItem::LIMITED_FPS, 0);
     // Leave vsync in charge on synchronized displays. Never persist a temporary raise.
-    if (limit > 0 && (fps > unsigned(limit) || nvidiaFrameLimit > unsigned(limit)))
+    if (limit > 0 && (fps > unsigned(limit) || processorFrameLimit > unsigned(limit)))
         ProgramConfig::setFrameRateLimit(std::max(unsigned(limit), fps));
-    nvidiaFrameLimit = fps;
+    processorFrameLimit = fps;
 }
 
-void MPVCore::setNvidiaSharpness(int percent) {
-    if (nvidiaVideo) nvidiaVideo->setSharpness(percent);
+void MPVCore::setVideoSharpness(int percent) {
+    if (videoProcessor) videoProcessor->setSharpness(percent);
 }
 
-std::string MPVCore::nvidiaVideoStatus() const { return nvidiaVideo ? nvidiaVideo->status() : ""; }
+std::string MPVCore::videoProcessorStatus() const { return videoProcessor ? videoProcessor->status() : ""; }
 
 void MPVCore::syncMpvInterpolation(bool active) {
     if (active == flowOwnsTiming) return;
@@ -878,12 +910,12 @@ void MPVCore::syncMpvInterpolation(bool active) {
     }
 }
 
-bool MPVCore::drawNvidiaVideo(ID3D11Texture2D* output) {
+bool MPVCore::drawProcessedVideo(ID3D11Texture2D* output) {
     using wiliwili::video::FrameType;
-    if (!nvidiaVideo) return false;
+    if (!videoProcessor) return false;
     mpv_render_frame_info info{};
     if (mpvRenderContextGetInfo(mpv_context, {MPV_RENDER_PARAM_NEXT_FRAME_INFO, &info}) < 0) {
-        nvidiaVideo->discardHistory();
+        videoProcessor->discardHistory();
         return false;
     }
     if (video_stopped && !(info.flags & MPV_RENDER_FRAME_INFO_PRESENT)) return false;
@@ -892,7 +924,7 @@ bool MPVCore::drawNvidiaVideo(ID3D11Texture2D* output) {
     else if (info.flags & MPV_RENDER_FRAME_INFO_REPEAT) type = FrameType::Repeat;
     else if (info.flags & MPV_RENDER_FRAME_INFO_PRESENT) type = FrameType::New;
 
-    auto playback = nvidiaPlayback;
+    auto playback = processorPlayback;
     // The first frame can arrive before the async properties and PLAYBACK_RESTART.
     // Giving that frame a 4K target can compile an entire, redundant mpv upscaling chain.
     // Read its format once so that even the first picture uses the intended render size.
@@ -941,16 +973,33 @@ bool MPVCore::drawNvidiaVideo(ID3D11Texture2D* output) {
         };
         return mpvRenderContextRender(mpv_context, params) >= 0;
     };
-    const bool enhanced = nvidiaVideo->draw(output, playback, type, render, repeat);
+    const bool enhanced = videoProcessor->draw(output, playback, type, render, repeat);
     // Raise the cap even when the old cap prevents the first flow pair from being scheduled.
     bool needsBudget = playback.playing && !playback.hdr && playback.canInterpolate() &&
-                       (nvidiaVideo->flowReady() || !playback.hasFrameBudget());
-    syncNvidiaLimit(needsBudget ? playback.targetFps : 0);
+                       (videoProcessor->flowReady() || !playback.hasFrameBudget());
+    syncProcessorLimit(needsBudget ? playback.targetFps : 0);
     return enhanced;
 }
 #endif
 
 void MPVCore::draw(brls::Rect area, float alpha) {
+#ifdef WILI_NATIVE_SURFACE
+    if (nativeSurface) {
+        if (nativeSurface->needsRebind() && !surfaceRestartPending) {
+            surfaceRestartPending = true;
+            brls::sync([this]() {
+                surfaceRestartPending = false;
+                restart();
+            });
+        }
+        float videoAlpha = alpha;
+        if (video_stopped) {
+            videoAlpha = 0;
+        }
+        nativeSurface->draw(area, videoAlpha, video_aspect, VIDEO_ASPECT == "-3", VIDEO_ASPECT == "-2", VIDEO_MIRROR);
+        return;
+    }
+#endif
     if (mpv_context == nullptr) return;
     if (!(this->rect == area)) setFrameSize(area);
 
@@ -997,8 +1046,8 @@ void MPVCore::draw(brls::Rect area, float alpha) {
         ID3D11Texture2D *tex = nullptr;
         auto swapChain = D3D11_CONTEXT->getSwapChain();
         if (FAILED(swapChain->GetBuffer(0, IID_PPV_ARGS(&tex)))) return;
-#ifdef WILI_NVIDIA_VIDEO
-        bool enhanced = drawNvidiaVideo(tex);
+#ifdef WILI_D3D11_PROCESSOR
+        bool enhanced = drawProcessedVideo(tex);
 #endif
         mpv_fbo.tex = tex;
 #elif defined(BOREALIS_USE_DEKO3D)
@@ -1007,7 +1056,7 @@ void MPVCore::draw(brls::Rect area, float alpha) {
         videoContext->queueSignalFence(&readyFence);
         videoContext->queueFlush();
 #endif
-#ifdef WILI_NVIDIA_VIDEO
+#ifdef WILI_D3D11_PROCESSOR
         if (!enhanced) mpvRenderContextRender(this->mpv_context, mpv_params);
 #else
         mpvRenderContextRender(this->mpv_context, mpv_params);
@@ -1023,8 +1072,8 @@ void MPVCore::draw(brls::Rect area, float alpha) {
         glViewport(0, 0, brls::Application::windowWidth, brls::Application::windowHeight);
 #endif
         mpvRenderContextReportSwap(this->mpv_context);
-#ifdef WILI_NVIDIA_VIDEO
-        syncMpvInterpolation(enhanced && nvidiaVideo->flowReady());
+#ifdef WILI_D3D11_PROCESSOR
+        syncMpvInterpolation(enhanced && videoProcessor->flowReady());
 #endif
 
         // 画背景来覆盖mpv的黑色边框
@@ -1127,16 +1176,15 @@ void MPVCore::eventMainLoop() {
                     this->pause();
                 }
                 break;
-#ifdef WILI_NVIDIA_VIDEO
+#ifdef WILI_D3D11_PROCESSOR
             case MPV_EVENT_SEEK:
-            case MPV_EVENT_VIDEO_RECONFIG:
-                if (nvidiaVideo) nvidiaVideo->discardHistory();
+                if (videoProcessor) videoProcessor->discardHistory();
                 break;
 #endif
             case MPV_EVENT_START_FILE:
-#ifdef WILI_NVIDIA_VIDEO
-                syncNvidiaLimit(0);
-                if (nvidiaVideo) nvidiaVideo->reset();
+#ifdef WILI_D3D11_PROCESSOR
+                syncProcessorLimit(0);
+                if (videoProcessor) videoProcessor->reset();
                 buffering = false;
 #endif
                 // event 6: 开始加载文件
@@ -1147,6 +1195,16 @@ void MPVCore::eventMainLoop() {
 
                 mpvCoreEvent.fire(MpvEventEnum::LOADING_START);
                 break;
+            case MPV_EVENT_VIDEO_RECONFIG:
+#ifdef WILI_D3D11_PROCESSOR
+                if (videoProcessor) videoProcessor->discardHistory();
+#endif
+#ifdef WILI_NATIVE_SURFACE
+                if (nativeSurface) {
+                    nativeSurface->setVideoSize(getInt("video-params/dw"), getInt("video-params/dh"));
+                }
+#endif
+                break;
             case MPV_EVENT_PLAYBACK_RESTART:
                 // event 21: 开始播放文件（一般是播放或调整进度结束之后触发）
                 brls::Logger::info("========> MPV_EVENT_PLAYBACK_RESTART");
@@ -1154,10 +1212,10 @@ void MPVCore::eventMainLoop() {
                 mpvCoreEvent.fire(MpvEventEnum::LOADING_END);
                 break;
             case MPV_EVENT_END_FILE: {
-#ifdef WILI_NVIDIA_VIDEO
-                syncNvidiaLimit(0);
+#ifdef WILI_D3D11_PROCESSOR
+                syncProcessorLimit(0);
                 syncMpvInterpolation(false);
-                if (nvidiaVideo) nvidiaVideo->reset();
+                if (videoProcessor) videoProcessor->reset();
 #endif
                 // event 7: 文件播放结束
                 brls::Logger::info("========> MPV_STOP");
@@ -1240,9 +1298,9 @@ void MPVCore::eventMainLoop() {
                         }
                         break;
                     case 7:
-#ifdef WILI_NVIDIA_VIDEO
+#ifdef WILI_D3D11_PROCESSOR
                         buffering = data && *(int*)data;
-                        if (buffering && nvidiaVideo) nvidiaVideo->discardHistory();
+                        if (buffering && videoProcessor) videoProcessor->discardHistory();
 #endif
                         // 发生了缓存等待
                         if (!data) break;
@@ -1306,8 +1364,8 @@ void MPVCore::eventMainLoop() {
                     case 12:
                         if (data) video_paused = *(int *)data;
                         if (video_paused) {
-#ifdef WILI_NVIDIA_VIDEO
-                            syncNvidiaLimit(0);
+#ifdef WILI_D3D11_PROCESSOR
+                            syncProcessorLimit(0);
 #endif
                             brls::Logger::info("========> PAUSE");
                             mpvCoreEvent.fire(MpvEventEnum::MPV_PAUSE);
@@ -1355,17 +1413,17 @@ void MPVCore::eventMainLoop() {
                     case 21:
                         if (data) video_hue = *(double *)data;
                         break;
-#ifdef WILI_NVIDIA_VIDEO
+#ifdef WILI_D3D11_PROCESSOR
                     case 22:
                     case 23: {
                         int64_t n = data ? *static_cast<int64_t*>(data) : 0;
-                        auto& dim = event->reply_userdata == 22 ? nvidiaPlayback.source.w : nvidiaPlayback.source.h;
+                        auto& dim = event->reply_userdata == 22 ? processorPlayback.source.w : processorPlayback.source.h;
                         dim = n > 0 && n <= 16384 ? static_cast<unsigned>(n) : 0;
-                        if (nvidiaVideo) nvidiaVideo->discardHistory();
+                        if (videoProcessor) videoProcessor->discardHistory();
                         break;
                     }
                     case 24:
-                        nvidiaPlayback.sourceFps = data ? *static_cast<double*>(data) : 0;
+                        processorPlayback.sourceFps = data ? *static_cast<double*>(data) : 0;
                         break;
                     case 25:
                         estimatedFps = data ? *static_cast<double*>(data) : 0;
@@ -1373,7 +1431,7 @@ void MPVCore::eventMainLoop() {
                     case 26: {
                         const char* value = data ? *static_cast<char**>(data) : nullptr;
                         std::string transfer = value ? value : "";
-                        nvidiaPlayback.hdr = transfer == "pq" || transfer == "hlg";
+                        processorPlayback.hdr = transfer == "pq" || transfer == "hlg";
                         break;
                     }
 #endif
@@ -1480,6 +1538,11 @@ void MPVCore::setAspect(const std::string &value) {
 
 void MPVCore::setMirror(bool value) {
     MPVCore::VIDEO_MIRROR = value;
+#ifdef WILI_NATIVE_SURFACE
+    if (nativeSurface) {
+        return;
+    }
+#endif
 #ifndef BOREALIS_USE_GXM
     command_async("set", "vf", value ? "hflip" : "");
     setHwdecCopyMode(value);
@@ -1487,6 +1550,11 @@ void MPVCore::setMirror(bool value) {
 }
 
 void MPVCore::setHwdecCopyMode(bool value) {
+#ifdef WILI_NATIVE_SURFACE
+    if (nativeSurface) {
+        return;
+    }
+#endif
     // 如果正在使用硬解，那么将硬解更新为 auto-copy，避免直接硬解因为不经过 cpu 处理导致镜像翻转、滤镜无效
     if (MPVCore::HARDWARE_DEC) {
         std::string hwdec = value ? "auto-copy" : MPVCore::PLAYER_HWDEC_METHOD;
@@ -1590,6 +1658,12 @@ void MPVCore::disableDimming(bool disable) {
 
 void MPVCore::setShader(const std::string &profile, const std::string &shaders,
                         const std::vector<std::vector<std::string>> &settings, bool reset) {
+#ifdef WILI_NATIVE_SURFACE
+    if (nativeSurface && (!shaders.empty() || !settings.empty())) {
+        brls::Application::notify("wiliwili/setting/app/playback/native_surface_filters_hint"_i18n);
+        return;
+    }
+#endif
     brls::Logger::info("Set shader [{}]: {}", profile, shaders);
 
     // 如果之前设置的shader包含mpv配置，就需要重置一下

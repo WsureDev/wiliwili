@@ -80,6 +80,13 @@ public:
 
     static std::string getEncodedCookie(const cpr::Cookies& cookies);
 
+    static void configureTls(cpr::Session& session) {
+#ifdef WILI_SYSTEM_CA_PATH
+        session.SetSslOptions(cpr::Ssl(cpr::ssl::CaPath{WILI_SYSTEM_CA_PATH}));
+#endif
+        session.SetVerifySsl(VERIFY);
+    }
+
     static std::shared_ptr<cpr::Session> createSession() {
         auto session = std::make_shared<cpr::Session>();
         CURL* curl = session->GetCurlHolder()->handle;
@@ -89,7 +96,7 @@ public:
         session->SetConnectTimeout(cpr::ConnectTimeout{bilibili::HTTP::CONNECTION_TIMEOUT});
         session->SetHeader(bilibili::HTTP::HEADERS);
         session->SetProxies(bilibili::HTTP::PROXIES);
-        session->SetVerifySsl(bilibili::HTTP::VERIFY);
+        configureTls(*session);
         return session;
     }
 

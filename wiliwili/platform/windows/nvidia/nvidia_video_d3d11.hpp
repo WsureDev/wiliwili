@@ -8,7 +8,7 @@
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 
-#include "view/nvidia_video_policy.hpp"
+#include "video/playback.hpp"
 #include "nvidia_video_shaders.hpp"
 
 namespace wiliwili::video::d3d11 {

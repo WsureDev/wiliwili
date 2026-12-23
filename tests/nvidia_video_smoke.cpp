@@ -9,8 +9,8 @@
 #include <string>
 #include <vector>
 
-#include "view/nvidia_video.hpp"
-#include "../wiliwili/source/view/nvidia_video_d3d11.hpp"
+#include "../wiliwili/platform/windows/nvidia/nvidia_video.hpp"
+#include "../wiliwili/platform/windows/nvidia/nvidia_video_d3d11.hpp"
 
 using Microsoft::WRL::ComPtr;
 using namespace wiliwili::video;

@@ -7,6 +7,7 @@
 #include "bilibili/result/home_live_result.h"
 #include "bilibili/result/live_danmaku_result.h"
 #include "presenter/presenter.h"
+#include "presenter/live_sources.hpp"
 
 class LiveDataRequest : public Presenter {
 public:
@@ -44,6 +45,9 @@ public:
     static inline int defaultQuality = 0;
 #endif
     bilibili::LiveRoomPlayInfo liveRoomPlayInfo{};
-    bilibili::LiveStreamFormatCodec liveUrl{};
+    LiveSources liveUrl{};
     std::unordered_map<int, std::string> qualityDescriptionMap{};
+
+private:
+    uint64_t requestGeneration = 0;
 };

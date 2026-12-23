@@ -4,10 +4,28 @@
 
 #pragma once
 
+#include <limits>
 #include "nlohmann/json.hpp"
 #include "user_result.h"
+#include "bilibili/util/json.hpp"
 
 namespace bilibili {
+
+// The live feed and the area catalog use both numeric and decimal string IDs.
+// Zero is the "all recommendations" entry, never a blockable area.
+inline int liveAreaId(const nlohmann::json& row, const char* key) {
+    const auto it = row.find(key);
+    if (it == row.end()) return 0;
+    constexpr int limit = (std::numeric_limits<int>::max)();
+    if (it->is_number_integer()) return *it > 0 && *it <= limit ? it->get<int>() : 0;
+    if (!it->is_string()) return 0;
+    int id = 0;
+    for (char c : it->get_ref<const std::string&>()) {
+        if (c < '0' || c > '9' || id > (limit - (c - '0')) / 10) return 0;
+        id = id * 10 + (c - '0');
+    }
+    return id;
+}
 
 class LiveQuality {
 public:
@@ -157,8 +175,12 @@ public:
     int online;
     std::string cover;
     std::string area_name;
+    int area_id = 0;
+    int parent_area_id = 0;
+    std::string parent_area_name;
     bool following = false;  //是否为我关注的主播，自定义数据
     ShowInfo watched_show;
+
 };
 
 inline void from_json(const nlohmann::json& nlohmann_json_j, LiveVideoResult& nlohmann_json_t) {
@@ -170,7 +192,13 @@ inline void from_json(const nlohmann::json& nlohmann_json_j, LiveVideoResult& nl
         nlohmann_json_t.roomid = -1;
     }
     NLOHMANN_JSON_EXPAND(
-        NLOHMANN_JSON_PASTE(NLOHMANN_JSON_FROM, uid, title, uname, online, cover, area_name, watched_show));
+        NLOHMANN_JSON_PASTE(NLOHMANN_JSON_FROM, uid, title, uname, online, cover, area_name,
+                            parent_area_name, watched_show));
+    nlohmann_json_t.area_id = liveAreaId(nlohmann_json_j, "area_id");
+    nlohmann_json_t.parent_area_id = liveAreaId(nlohmann_json_j, "parent_area_id");
+    if (!nlohmann_json_t.parent_area_id) {
+        nlohmann_json_t.parent_area_id = liveAreaId(nlohmann_json_j, "parent_id");
+    }
 }
 
 typedef std::vector<LiveVideoResult> LiveVideoListResult;
@@ -222,7 +250,14 @@ public:
     std::string name;
     std::string pic;
 };
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LiveSubAreaResult, id, parent_id, name, pic)
+inline void to_json(nlohmann::json& nlohmann_json_j, const LiveSubAreaResult& nlohmann_json_t) {
+    NLOHMANN_JSON_EXPAND(NLOHMANN_JSON_PASTE(NLOHMANN_JSON_TO, id, parent_id, name, pic));
+}
+inline void from_json(const nlohmann::json& nlohmann_json_j, LiveSubAreaResult& nlohmann_json_t) {
+    nlohmann_json_t.id = liveAreaId(nlohmann_json_j, "id");
+    nlohmann_json_t.parent_id = liveAreaId(nlohmann_json_j, "parent_id");
+    NLOHMANN_JSON_EXPAND(NLOHMANN_JSON_PASTE(NLOHMANN_JSON_FROM, name, pic));
+}
 typedef std::vector<LiveSubAreaResult> LiveSubAreaListResult;
 
 // 包含全部直播分区的列表 (一级分区列表)
@@ -232,11 +267,15 @@ public:
     std::string name;
     LiveSubAreaListResult area_list;
 };
+inline void to_json(nlohmann::json& nlohmann_json_j, const LiveFullAreaResult& nlohmann_json_t) {
+    NLOHMANN_JSON_EXPAND(NLOHMANN_JSON_PASTE(NLOHMANN_JSON_TO, id, name, area_list));
+}
 inline void from_json(const nlohmann::json& nlohmann_json_j, LiveFullAreaResult& nlohmann_json_t) {
-    if (nlohmann_json_j.at("area_list").is_array()) {
+    if (nlohmann_json_j.contains("area_list") && nlohmann_json_j.at("area_list").is_array()) {
         nlohmann_json_j.at("area_list").get_to(nlohmann_json_t.area_list);
     }
-    NLOHMANN_JSON_EXPAND(NLOHMANN_JSON_PASTE(NLOHMANN_JSON_FROM, id, name))
+    nlohmann_json_t.id = liveAreaId(nlohmann_json_j, "id");
+    NLOHMANN_JSON_EXPAND(NLOHMANN_JSON_PASTE(NLOHMANN_JSON_FROM, name))
     if (nlohmann_json_t.id == 0) {
         LiveSubAreaResult all{0, 0, "全部推荐", ""};
         nlohmann_json_t.area_list.insert(nlohmann_json_t.area_list.begin(), all);

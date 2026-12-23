@@ -25,6 +25,10 @@
 #include "utils/image_helper.hpp"
 #include "utils/config_helper.hpp"
 
+#ifdef ANDROID
+#include <SDL2/SDL.h>
+#endif
+
 #include "pystring.h"
 #include "utils/crash_helper.hpp"
 #include "utils/vibration_helper.hpp"
@@ -116,7 +120,8 @@ unsigned int sceLibcHeapSize             = 24 * 1024 * 1024;
 
 using namespace brls::literals;
 
-std::unordered_map<SettingItem, ProgramOption> ProgramConfig::SETTING_MAP = {
+static ProgramConfig::OptionMap commonOptions() {
+    return {
     /// string
     {SettingItem::CUSTOM_UPDATE_API, {"custom_update_api", {}, {}, 0}},
     {SettingItem::APP_LANG,
@@ -196,23 +201,12 @@ std::unordered_map<SettingItem, ProgramOption> ProgramConfig::SETTING_MAP = {
 #else
     {SettingItem::PLAYER_LOW_QUALITY, {"player_low_quality", {}, {}, 1}},
 #endif
-#if defined(IOS) || defined(__PSV__) || defined(__SWITCH__) || defined(WILI_NVIDIA_VIDEO_AUTO)
+#if defined(IOS) || defined(ANDROID) || defined(__PSV__) || defined(__SWITCH__) || defined(WILI_NVIDIA_VIDEO_AUTO)
     {SettingItem::PLAYER_HWDEC, {"player_hwdec", {}, {}, 1}},
 #else
     {SettingItem::PLAYER_HWDEC, {"player_hwdec", {}, {}, 0}},
 #endif
     {SettingItem::PLAYER_HWDEC_CUSTOM, {"player_hwdec_custom", {}, {}, 0}},
-#ifdef WILI_NVIDIA_VIDEO_AUTO
-    {SettingItem::PLAYER_NVIDIA_VSR, {"player_nvidia_vsr", {}, {}, 1}},
-    {SettingItem::PLAYER_NVIDIA_FLOW, {"player_nvidia_flow", {}, {}, 1}},
-#else
-    {SettingItem::PLAYER_NVIDIA_VSR, {"player_nvidia_vsr", {}, {}, 0}},
-    {SettingItem::PLAYER_NVIDIA_FLOW, {"player_nvidia_flow", {}, {}, 0}},
-#endif
-    {SettingItem::PLAYER_NVIDIA_SHARPNESS, {"player_nvidia_sharpness", {"0%", "25%", "50%", "75%", "100%"},
-                                            {0, 25, 50, 75, 100}, 2}},
-    {SettingItem::PLAYER_NVIDIA_TARGET_FPS, {"player_nvidia_target_fps", {"60 FPS", "120 FPS", "144 FPS"},
-                                            {60, 120, 144}, 1}},
     {SettingItem::PLAYER_EXIT_FULLSCREEN_ON_END, {"player_exit_fullscreen_on_end", {}, {}, 1}},
     {SettingItem::PLAYER_WINDOW_FULLSCREEN_ON_APP_FULLSCREEN, {"player_window_fullscreen_on_app_fullscreen", {}, {}, 0}},
     {SettingItem::PLAYER_AUTO_FULLSCREEN, {"player_auto_fullscreen", {}, {}, 0}},
@@ -243,6 +237,10 @@ std::unordered_map<SettingItem, ProgramOption> ProgramConfig::SETTING_MAP = {
 #elif defined(__SWITCH__)
     {SettingItem::PLAYER_INMEMORY_CACHE,
      {"player_inmemory_cache", {"0MB", "10MB", "20MB", "50MB", "100MB"}, {0, 10, 20, 50, 100}, 0}},
+#elif defined(ANDROID)
+    {SettingItem::PLAYER_INMEMORY_CACHE,
+     {"player_inmemory_cache", {"0MB", "64MB", "100MB", "256MB", "512MB", "1024MB"},
+      {0, 64, 100, 256, 512, 1024}, 3}},
 #else
     {SettingItem::PLAYER_INMEMORY_CACHE,
      {"player_inmemory_cache", {"0MB", "10MB", "20MB", "50MB", "100MB"}, {0, 10, 20, 50, 100}, 1}},
@@ -319,9 +317,22 @@ std::unordered_map<SettingItem, ProgramOption> ProgramConfig::SETTING_MAP = {
 
     /// Custom
     {SettingItem::UP_FILTER, {"up_filter", {}, {}, 0}},
+    {SettingItem::HOME_FILTER_ADS, {"home_filter_ads", {}, {}, 1}},
+    {SettingItem::LIVE_PARENT_AREA_FILTER, {"live_parent_area_filter", {}, {}, 0}},
+    {SettingItem::LIVE_AREA_FILTER, {"live_area_filter", {}, {}, 0}},
+    {SettingItem::LIVE_AREA_CATALOG, {"live_area_catalog", {}, {}, 0}},
     {SettingItem::LIVE_DANMAKU_FILTER_LEVEL, {"live_danmaku_filter_level", {}, {}, 0}},
     {SettingItem::CUSTOM_THEME_COLOR, {"custom_theme_color", {}, {}, 0}},
-};
+    };
+}
+
+ProgramConfig::OptionMap ProgramConfig::SETTING_MAP = [] {
+    auto options = commonOptions();
+#ifdef WILI_D3D11_PROCESSOR
+    options.merge(videoProcessorOptions());
+#endif
+    return options;
+}();
 
 ProgramConfig::ProgramConfig() = default;
 
@@ -887,6 +898,8 @@ void ProgramConfig::load() {
 
     // 加载屏蔽的up主
     ProgramConfig::instance().upFilter = getSettingItem(SettingItem::UP_FILTER, std::unordered_set<uint64_t>{});
+    liveAreas.parents = getSettingItem(SettingItem::LIVE_PARENT_AREA_FILTER, std::unordered_set<int>{16});
+    liveAreas.children = getSettingItem(SettingItem::LIVE_AREA_FILTER, std::unordered_set<int>{});
 
     // 检查不欢迎名单
     wiliwili::checkBanList();
@@ -1184,6 +1197,8 @@ std::string ProgramConfig::getHomePath() {
     return "/";
 #elif defined(_WIN32)
     return std::string(getenv("HOMEPATH"));
+#elif defined(ANDROID)
+    return std::string(SDL_AndroidGetInternalStoragePath());
 #else
     return std::string(getenv("HOME"));
 #endif
@@ -1199,6 +1214,8 @@ std::string ProgramConfig::getConfigDir() {
     return "/data/wiliwili";
 #elif defined(__PSV__)
     return "ux0:/data/wiliwili";
+#elif defined(ANDROID)
+    return std::string(SDL_AndroidGetInternalStoragePath()) + "/wiliwili";
 #elif defined(IOS)
     CFURLRef homeURL = CFCopyHomeDirectoryURL();
     if (homeURL != nullptr) {

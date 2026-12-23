@@ -7,7 +7,7 @@
 #include <chrono>
 #include <utility>
 
-#include "view/nvidia_video.hpp"
+#include "nvidia_video.hpp"
 
 namespace wiliwili::video {
 namespace {
