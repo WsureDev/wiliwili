@@ -10,6 +10,9 @@
 */
 
 #include <borealis.hpp>
+#ifdef WILI_NVIDIA_VIDEO_AUTO
+#include <fstream>
+#endif
 
 #include "utils/config_helper.hpp"
 #include "utils/activity_helper.hpp"
@@ -20,6 +23,9 @@
 #endif
 
 int main(int argc, char* argv[]) {
+#ifdef WILI_NVIDIA_VIDEO_AUTO
+    auto demoMode = Intent::NvidiaDemoMode::Compare;
+#endif
     for (int i = 1; i < argc; i++) {
         if (std::strcmp(argv[i], "-d") == 0) {
             brls::Logger::setLogLevel(brls::LogLevel::LOG_DEBUG);
@@ -27,6 +33,16 @@ int main(int argc, char* argv[]) {
             brls::Application::enableDebuggingView(true);
         } else if (std::strcmp(argv[i], "-t") == 0) {
             MPVCore::TERMINAL = true;
+#ifdef WILI_NVIDIA_VIDEO_AUTO
+        } else if (std::strcmp(argv[i], "--nvidia-demo") == 0) {
+            ProgramConfig::NVIDIA_DEMO = true;
+        } else if (std::strcmp(argv[i], "--nvidia-demo-capture") == 0) {
+            ProgramConfig::NVIDIA_DEMO = true;
+            demoMode = Intent::NvidiaDemoMode::Capture;
+        } else if (std::strcmp(argv[i], "--nvidia-benchmark") == 0) {
+            ProgramConfig::NVIDIA_DEMO = true;
+            demoMode = Intent::NvidiaDemoMode::Benchmark;
+#endif
         } else if (std::strcmp(argv[i], "-o") == 0) {
             const char* path = (i + 1 < argc) ? argv[++i] : "wiliwili.log";
             brls::Logger::setLogOutput(std::fopen(path, "w+"));
@@ -34,6 +50,20 @@ int main(int argc, char* argv[]) {
     }
 
     // Load cookies and settings
+#ifdef WILI_NVIDIA_VIDEO_AUTO
+    if (ProgramConfig::NVIDIA_DEMO) {
+        if (!std::ifstream("nvidia-demo.mp4").good()) {
+            brls::Logger::error("Missing nvidia-demo.mp4 in the working directory");
+            return EXIT_FAILURE;
+        }
+        auto& config = ProgramConfig::instance();
+        config.setSettingItem(SettingItem::FULLSCREEN, false, false);
+        if (demoMode != Intent::NvidiaDemoMode::Benchmark) {
+            config.setSettingItem(SettingItem::PLAYER_NVIDIA_VSR, false, false);
+            config.setSettingItem(SettingItem::PLAYER_NVIDIA_FLOW, false, false);
+        }
+    }
+#endif
     ProgramConfig::instance().init();
 
     // Init the app and i18n
@@ -54,6 +84,15 @@ int main(int argc, char* argv[]) {
     Register::initCustomStyle();
 
     brls::Application::getPlatform()->disableScreenDimming(false);
+
+#ifdef WILI_NVIDIA_VIDEO_AUTO
+    // Use the bundled player and the same draw loop without opening a network page.
+    if (ProgramConfig::NVIDIA_DEMO) {
+        bool success = Intent::runNvidiaDemo(demoMode);
+        ProgramConfig::instance().exit(argv);
+        return success ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+#endif
 
     if (brls::Application::getPlatform()->isApplicationMode()) {
         Intent::openMain();

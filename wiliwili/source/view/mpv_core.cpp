@@ -35,6 +35,9 @@ mpvRenderContextSetUpdateCallbackFunc mpvRenderContextSetUpdateCallback;
 mpvRenderContextRenderFunc mpvRenderContextRender;
 mpvRenderContextReportSwapFunc mpvRenderContextReportSwap;
 mpvRenderContextUpdateFunc mpvRenderContextUpdate;
+#ifdef WILI_NVIDIA_VIDEO
+decltype(&mpv_render_context_get_info) mpvRenderContextGetInfo = nullptr;
+#endif
 mpvRenderContextFreeFunc mpvRenderContextFree;
 mpvClientApiVersionFunc mpvClientApiVersion;
 #endif
@@ -253,6 +256,10 @@ void initMpvProc(Module dll, fnGetProcAddress pGetProcAddress) {
     mpvFree                = (mpvFreeFunc)pGetProcAddress(dll, "mpv_free");
     mpvRenderContextCreate = (mpvRenderContextCreateFunc)pGetProcAddress(dll, "mpv_render_context_create");
     mpvRenderContextUpdate = (mpvRenderContextUpdateFunc)pGetProcAddress(dll, "mpv_render_context_update");
+#ifdef WILI_NVIDIA_VIDEO
+    mpvRenderContextGetInfo =
+        (decltype(mpvRenderContextGetInfo))pGetProcAddress(dll, "mpv_render_context_get_info");
+#endif
     mpvRenderContextFree   = (mpvRenderContextFreeFunc)pGetProcAddress(dll, "mpv_render_context_free");
     mpvRenderContextRender = (mpvRenderContextRenderFunc)pGetProcAddress(dll, "mpv_render_context_render");
     mpvRenderContextSetUpdateCallback =
@@ -264,7 +271,13 @@ void initMpvProc(Module dll, fnGetProcAddress pGetProcAddress) {
 
 MPVCore::MPVCore() {
 #if defined(MPV_BUNDLE_DLL)
+#ifdef WILI_NVIDIA_VIDEO
+    // Avoid loading an older pre-D3D11 libmpv from the developer's MSYS2 PATH.
+    HMODULE hMpv = ::LoadLibraryExW(L"libmpv-2.dll", nullptr,
+                                    LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+#else
     HMODULE hMpv = ::LoadLibraryW(L"libmpv-2.dll");
+#endif
     if (!hMpv) {
         HRSRC hSrc   = ::FindResource(nullptr, "MPV", RT_RCDATA);
         HGLOBAL hRes = ::LoadResource(nullptr, hSrc);
@@ -306,6 +319,10 @@ void MPVCore::init() {
     // misc
     mpvSetOptionString(mpv, "config", "yes");
     mpvSetOptionString(mpv, "config-dir", confDir.c_str());
+#ifdef WILI_NVIDIA_VIDEO_AUTO
+    // Only the isolated demo directory is used for test options and shader profiles.
+    if (ProgramConfig::NVIDIA_DEMO) mpvSetOptionString(mpv, "load-scripts", "no");
+#endif
     mpvSetOptionString(mpv, "gpu-shader-cache-dir", fmt::format("{}/cache", confDir).c_str());
     mpvSetOptionString(mpv, "ytdl", "no");
     mpvSetOptionString(mpv, "audio-channels", "stereo");
@@ -417,6 +434,14 @@ void MPVCore::init() {
     check_error(mpvObserveProperty(mpv, 19, "saturation", MPV_FORMAT_DOUBLE));
     check_error(mpvObserveProperty(mpv, 20, "gamma", MPV_FORMAT_DOUBLE));
     check_error(mpvObserveProperty(mpv, 21, "hue", MPV_FORMAT_DOUBLE));
+#ifdef WILI_NVIDIA_VIDEO
+    // Cache stream metadata via mpv events; avoid round trips to the player core on every draw.
+    check_error(mpvObserveProperty(mpv, 22, "dwidth", MPV_FORMAT_INT64));
+    check_error(mpvObserveProperty(mpv, 23, "dheight", MPV_FORMAT_INT64));
+    check_error(mpvObserveProperty(mpv, 24, "container-fps", MPV_FORMAT_DOUBLE));
+    check_error(mpvObserveProperty(mpv, 25, "estimated-vf-fps", MPV_FORMAT_DOUBLE));
+    check_error(mpvObserveProperty(mpv, 26, "video-params/gamma", MPV_FORMAT_STRING));
+#endif
 
     // init renderer params
 #ifdef MPV_SW_RENDER
@@ -497,6 +522,9 @@ void MPVCore::init() {
     }
 #ifdef BOREALIS_USE_D3D11
     wiliwili::initCrashDump();
+#ifdef WILI_NVIDIA_VIDEO
+    configureNvidiaVideo();
+#endif
 #endif
     brls::Logger::info("MPV Version: {}", mpvGetPropertyString(mpv, "mpv-version"));
     brls::Logger::info("FFMPEG Version: {}", mpvGetPropertyString(mpv, "ffmpeg-version"));
@@ -509,6 +537,9 @@ void MPVCore::init() {
     mpvRenderContextSetUpdateCallback(mpv_context, on_update, this);
 
     focusSubscription = brls::Application::getWindowFocusChangedEvent()->subscribe([this](bool focus) {
+#ifdef WILI_NVIDIA_VIDEO_AUTO
+        if (ProgramConfig::NVIDIA_DEMO) return;
+#endif
         static bool playing = false;
         static std::chrono::system_clock::time_point sleepTime{};
         if (focus) {
@@ -535,12 +566,21 @@ void MPVCore::init() {
 }
 
 #ifdef MPV_BUNDLE_DLL
-MPVCore::~MPVCore() { MemoryFreeLibrary(dll); }
+MPVCore::~MPVCore() {
+    if (dll) MemoryFreeLibrary(dll);
+}
 #else
 MPVCore::~MPVCore() = default;
 #endif
 
 void MPVCore::clean() {
+#ifdef WILI_NVIDIA_VIDEO
+    syncNvidiaLimit(0);
+    nvidiaVideo.reset();
+    nvidiaPlayback = {};
+    estimatedFps = 0;
+    flowOwnsTiming = restoreInterpolation = buffering = false;
+#endif
     check_error(mpvCommandString(this->mpv, "quit"));
 
     brls::Application::getWindowFocusChangedEvent()->unsubscribe(focusSubscription);
@@ -682,6 +722,9 @@ void MPVCore::initializeVideo() {
 }
 
 void MPVCore::setFrameSize(brls::Rect r) {
+#ifdef WILI_NVIDIA_VIDEO
+    if (nvidiaVideo) nvidiaVideo->discardHistory();
+#endif
     rect = r;
     if (std::isnan(rect.getWidth()) || std::isnan(rect.getHeight())) return;
 
@@ -780,6 +823,133 @@ void MPVCore::setFrameSize(brls::Rect r) {
 
 bool MPVCore::isValid() { return mpv_context != nullptr; }
 
+#ifdef WILI_NVIDIA_VIDEO
+void MPVCore::configureNvidiaVideo() {
+    syncNvidiaLimit(0);
+    syncMpvInterpolation(false);
+    nvidiaVideo.reset();
+    auto& conf = ProgramConfig::instance();
+    bool vsr = conf.getBoolOption(SettingItem::PLAYER_NVIDIA_VSR);
+    bool flow = conf.getBoolOption(SettingItem::PLAYER_NVIDIA_FLOW);
+    auto target = SettingItem::PLAYER_NVIDIA_TARGET_FPS;
+    setNvidiaTargetFps(flow ? conf.getOptionData(target).rawOptionList.at(conf.getIntOptionIndex(target)) : 0);
+    if (!vsr && !flow) return;
+#ifdef MPV_BUNDLE_DLL
+    if (!mpvRenderContextGetInfo) {
+        brls::Logger::warning("NVIDIA video disabled: libmpv has no render-context frame information");
+        return;
+    }
+#endif
+    const int sharpness = vsr ? conf.getIntOption(SettingItem::PLAYER_NVIDIA_SHARPNESS) : 0;
+    nvidiaVideo = std::make_unique<wiliwili::video::NvidiaVideo>(D3D11_CONTEXT->getDevice(), vsr, flow, sharpness);
+    brls::Logger::info("NVIDIA video settings: RTX VSR={}, sharpness={}%, optical flow={}, target={}",
+                       vsr, sharpness, flow, nvidiaPlayback.targetFps);
+}
+
+void MPVCore::setNvidiaTargetFps(unsigned fps) {
+    nvidiaPlayback.targetFps = fps;
+}
+
+void MPVCore::syncNvidiaLimit(unsigned fps) {
+    if (fps == nvidiaFrameLimit) return;
+    auto limit = ProgramConfig::instance().getSettingItem(SettingItem::LIMITED_FPS, 0);
+    // Leave vsync in charge on synchronized displays. Never persist a temporary raise.
+    if (limit > 0 && (fps > unsigned(limit) || nvidiaFrameLimit > unsigned(limit)))
+        ProgramConfig::setFrameRateLimit(std::max(unsigned(limit), fps));
+    nvidiaFrameLimit = fps;
+}
+
+void MPVCore::setNvidiaSharpness(int percent) {
+    if (nvidiaVideo) nvidiaVideo->setSharpness(percent);
+}
+
+std::string MPVCore::nvidiaVideoStatus() const { return nvidiaVideo ? nvidiaVideo->status() : ""; }
+
+void MPVCore::syncMpvInterpolation(bool active) {
+    if (active == flowOwnsTiming) return;
+    // Suppress temporal filtering only while the hardware path is usable. Never edit mpv.conf.
+    flowOwnsTiming = active;
+    if (active) {
+        restoreInterpolation = getString("interpolation") == "yes";
+        if (restoreInterpolation) check_error(mpvSetOptionString(mpv, "interpolation", "no"));
+    } else if (restoreInterpolation) {
+        check_error(mpvSetOptionString(mpv, "interpolation", "yes"));
+        restoreInterpolation = false;
+    }
+}
+
+bool MPVCore::drawNvidiaVideo(ID3D11Texture2D* output) {
+    using wiliwili::video::FrameType;
+    if (!nvidiaVideo) return false;
+    mpv_render_frame_info info{};
+    if (mpvRenderContextGetInfo(mpv_context, {MPV_RENDER_PARAM_NEXT_FRAME_INFO, &info}) < 0) {
+        nvidiaVideo->discardHistory();
+        return false;
+    }
+    if (video_stopped && !(info.flags & MPV_RENDER_FRAME_INFO_PRESENT)) return false;
+    FrameType type = FrameType::Idle;
+    if (info.flags & MPV_RENDER_FRAME_INFO_REDRAW) type = FrameType::Redraw;
+    else if (info.flags & MPV_RENDER_FRAME_INFO_REPEAT) type = FrameType::Repeat;
+    else if (info.flags & MPV_RENDER_FRAME_INFO_PRESENT) type = FrameType::New;
+
+    auto playback = nvidiaPlayback;
+    // The first frame can arrive before the async properties and PLAYBACK_RESTART.
+    // Giving that frame a 4K target can compile an entire, redundant mpv upscaling chain.
+    // Read its format once so that even the first picture uses the intended render size.
+    if (!playback.source.valid() && (info.flags & MPV_RENDER_FRAME_INFO_PRESENT)) {
+        const auto w = getInt("dwidth"), h = getInt("dheight");
+        if (w > 0 && h > 0 && w <= 16384 && h <= 16384) {
+            playback.source = {static_cast<unsigned>(w), static_cast<unsigned>(h)};
+            auto transfer = getString("video-params/gamma");
+            playback.hdr = transfer == "pq" || transfer == "hlg";
+        }
+    }
+    // Borealis rounds contentHeight up to a logical pixel. Map both edges with the same
+    // fractions as video-margin-ratio, or a resized full-height player can exceed the swap chain.
+    auto pixels = [](float edge, float extent, unsigned resolution) -> unsigned {
+        if (!(edge > 0) || !(extent > 0) || resolution > 16384) return 0;
+        return static_cast<unsigned>(std::lround(std::min(1.0, double(edge) / extent) * resolution));
+    };
+    // ResizeBuffers runs immediately, while Borealis debounces layout changes for 100 ms.
+    // Project the current logical margins onto the actual buffer even during that interval.
+    // Otherwise mpv can start an unwanted full-resolution upscale before VSR takes over.
+    D3D11_TEXTURE2D_DESC canvas{};
+    output->GetDesc(&canvas);
+    auto x = [&](float p) { return pixels(p, brls::Application::contentWidth, canvas.Width); };
+    auto y = [&](float p) { return pixels(p, brls::Application::contentHeight, canvas.Height); };
+    playback.left = x(rect.getMinX());
+    playback.top = y(rect.getMinY());
+    const auto right = x(rect.getMaxX()), bottom = y(rect.getMaxY());
+    if (right <= playback.left || bottom <= playback.top) return false;
+    playback.viewport = {right - playback.left, bottom - playback.top};
+    playback.playing = video_playing && !video_paused && !video_seeking && !buffering && !video_eof;
+    playback.speed = video_speed;
+    playback.uiFps = brls::Application::getFPS();
+    if (!(playback.sourceFps > 0)) playback.sourceFps = estimatedFps;
+    auto render = [this](ID3D11Texture2D* target) {
+        mpv_fbo.tex = target;
+        int result = mpvRenderContextRender(mpv_context, mpv_params);
+        mpv_fbo.tex = nullptr;
+        return result >= 0;
+    };
+    auto repeat = [this]() {
+        if (!flowOwnsTiming) return false;
+        int skip = 1;
+        mpv_render_param params[] = {
+            {MPV_RENDER_PARAM_SKIP_RENDERING, &skip},
+            {MPV_RENDER_PARAM_INVALID, nullptr},
+        };
+        return mpvRenderContextRender(mpv_context, params) >= 0;
+    };
+    const bool enhanced = nvidiaVideo->draw(output, playback, type, render, repeat);
+    // Raise the cap even when the old cap prevents the first flow pair from being scheduled.
+    bool needsBudget = playback.playing && !playback.hdr && playback.canInterpolate() &&
+                       (nvidiaVideo->flowReady() || !playback.hasFrameBudget());
+    syncNvidiaLimit(needsBudget ? playback.targetFps : 0);
+    return enhanced;
+}
+#endif
+
 void MPVCore::draw(brls::Rect area, float alpha) {
     if (mpv_context == nullptr) return;
     if (!(this->rect == area)) setFrameSize(area);
@@ -826,7 +996,10 @@ void MPVCore::draw(brls::Rect area, float alpha) {
 #ifdef BOREALIS_USE_D3D11
         ID3D11Texture2D *tex = nullptr;
         auto swapChain = D3D11_CONTEXT->getSwapChain();
-        swapChain->GetBuffer(0, IID_PPV_ARGS(&tex));
+        if (FAILED(swapChain->GetBuffer(0, IID_PPV_ARGS(&tex)))) return;
+#ifdef WILI_NVIDIA_VIDEO
+        bool enhanced = drawNvidiaVideo(tex);
+#endif
         mpv_fbo.tex = tex;
 #elif defined(BOREALIS_USE_DEKO3D)
         static auto videoContext = (brls::SwitchVideoContext *)brls::Application::getPlatform()->getVideoContext();
@@ -834,10 +1007,15 @@ void MPVCore::draw(brls::Rect area, float alpha) {
         videoContext->queueSignalFence(&readyFence);
         videoContext->queueFlush();
 #endif
+#ifdef WILI_NVIDIA_VIDEO
+        if (!enhanced) mpvRenderContextRender(this->mpv_context, mpv_params);
+#else
         mpvRenderContextRender(this->mpv_context, mpv_params);
+#endif
 #ifdef BOREALIS_USE_DEKO3D
         videoContext->queueWaitFence(&doneFence);
 #elif defined(BOREALIS_USE_D3D11)
+        mpv_fbo.tex = nullptr;
         tex->Release();
         D3D11_CONTEXT->beginFrame();
 #else
@@ -845,6 +1023,9 @@ void MPVCore::draw(brls::Rect area, float alpha) {
         glViewport(0, 0, brls::Application::windowWidth, brls::Application::windowHeight);
 #endif
         mpvRenderContextReportSwap(this->mpv_context);
+#ifdef WILI_NVIDIA_VIDEO
+        syncMpvInterpolation(enhanced && nvidiaVideo->flowReady());
+#endif
 
         // 画背景来覆盖mpv的黑色边框
         if (rect.getWidth() < brls::Application::contentWidth) {
@@ -946,7 +1127,18 @@ void MPVCore::eventMainLoop() {
                     this->pause();
                 }
                 break;
+#ifdef WILI_NVIDIA_VIDEO
+            case MPV_EVENT_SEEK:
+            case MPV_EVENT_VIDEO_RECONFIG:
+                if (nvidiaVideo) nvidiaVideo->discardHistory();
+                break;
+#endif
             case MPV_EVENT_START_FILE:
+#ifdef WILI_NVIDIA_VIDEO
+                syncNvidiaLimit(0);
+                if (nvidiaVideo) nvidiaVideo->reset();
+                buffering = false;
+#endif
                 // event 6: 开始加载文件
                 brls::Logger::info("========> MPV_EVENT_START_FILE");
 
@@ -962,6 +1154,11 @@ void MPVCore::eventMainLoop() {
                 mpvCoreEvent.fire(MpvEventEnum::LOADING_END);
                 break;
             case MPV_EVENT_END_FILE: {
+#ifdef WILI_NVIDIA_VIDEO
+                syncNvidiaLimit(0);
+                syncMpvInterpolation(false);
+                if (nvidiaVideo) nvidiaVideo->reset();
+#endif
                 // event 7: 文件播放结束
                 brls::Logger::info("========> MPV_STOP");
                 mpvCoreEvent.fire(MpvEventEnum::MPV_STOP);
@@ -1043,6 +1240,10 @@ void MPVCore::eventMainLoop() {
                         }
                         break;
                     case 7:
+#ifdef WILI_NVIDIA_VIDEO
+                        buffering = data && *(int*)data;
+                        if (buffering && nvidiaVideo) nvidiaVideo->discardHistory();
+#endif
                         // 发生了缓存等待
                         if (!data) break;
 
@@ -1105,6 +1306,9 @@ void MPVCore::eventMainLoop() {
                     case 12:
                         if (data) video_paused = *(int *)data;
                         if (video_paused) {
+#ifdef WILI_NVIDIA_VIDEO
+                            syncNvidiaLimit(0);
+#endif
                             brls::Logger::info("========> PAUSE");
                             mpvCoreEvent.fire(MpvEventEnum::MPV_PAUSE);
                         } else if (!video_stopped) {
@@ -1127,6 +1331,9 @@ void MPVCore::eventMainLoop() {
                         if (data) {
                             hwCurrent = *(char **)data;
                             brls::Logger::info("========> HW: {}", hwCurrent);
+#ifdef WILI_NVIDIA_VIDEO_AUTO
+                            if (ProgramConfig::NVIDIA_DEMO) break;
+#endif
                             GA("hwdec", {{"hwdec", hwCurrent}})
                         }
                         break;
@@ -1148,6 +1355,28 @@ void MPVCore::eventMainLoop() {
                     case 21:
                         if (data) video_hue = *(double *)data;
                         break;
+#ifdef WILI_NVIDIA_VIDEO
+                    case 22:
+                    case 23: {
+                        int64_t n = data ? *static_cast<int64_t*>(data) : 0;
+                        auto& dim = event->reply_userdata == 22 ? nvidiaPlayback.source.w : nvidiaPlayback.source.h;
+                        dim = n > 0 && n <= 16384 ? static_cast<unsigned>(n) : 0;
+                        if (nvidiaVideo) nvidiaVideo->discardHistory();
+                        break;
+                    }
+                    case 24:
+                        nvidiaPlayback.sourceFps = data ? *static_cast<double*>(data) : 0;
+                        break;
+                    case 25:
+                        estimatedFps = data ? *static_cast<double*>(data) : 0;
+                        break;
+                    case 26: {
+                        const char* value = data ? *static_cast<char**>(data) : nullptr;
+                        std::string transfer = value ? value : "";
+                        nvidiaPlayback.hdr = transfer == "pq" || transfer == "hlg";
+                        break;
+                    }
+#endif
                     default:
                         break;
                 }

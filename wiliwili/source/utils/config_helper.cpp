@@ -191,13 +191,28 @@ std::unordered_map<SettingItem, ProgramOption> ProgramConfig::SETTING_MAP = {
     {SettingItem::PLAYER_BOTTOM_BAR, {"player_bottom_bar", {}, {}, 1}},
     {SettingItem::PLAYER_HIGHLIGHT_BAR, {"player_highlight_bar", {}, {}, 0}},
     {SettingItem::PLAYER_SKIP_OPENING_CREDITS, {"player_skip_opening_credits", {}, {}, 1}},
+#ifdef WILI_NVIDIA_VIDEO_AUTO
+    {SettingItem::PLAYER_LOW_QUALITY, {"player_low_quality", {}, {}, 0}},
+#else
     {SettingItem::PLAYER_LOW_QUALITY, {"player_low_quality", {}, {}, 1}},
-#if defined(IOS) || defined(__PSV__) || defined(__SWITCH__)
+#endif
+#if defined(IOS) || defined(__PSV__) || defined(__SWITCH__) || defined(WILI_NVIDIA_VIDEO_AUTO)
     {SettingItem::PLAYER_HWDEC, {"player_hwdec", {}, {}, 1}},
 #else
     {SettingItem::PLAYER_HWDEC, {"player_hwdec", {}, {}, 0}},
 #endif
     {SettingItem::PLAYER_HWDEC_CUSTOM, {"player_hwdec_custom", {}, {}, 0}},
+#ifdef WILI_NVIDIA_VIDEO_AUTO
+    {SettingItem::PLAYER_NVIDIA_VSR, {"player_nvidia_vsr", {}, {}, 1}},
+    {SettingItem::PLAYER_NVIDIA_FLOW, {"player_nvidia_flow", {}, {}, 1}},
+#else
+    {SettingItem::PLAYER_NVIDIA_VSR, {"player_nvidia_vsr", {}, {}, 0}},
+    {SettingItem::PLAYER_NVIDIA_FLOW, {"player_nvidia_flow", {}, {}, 0}},
+#endif
+    {SettingItem::PLAYER_NVIDIA_SHARPNESS, {"player_nvidia_sharpness", {"0%", "25%", "50%", "75%", "100%"},
+                                            {0, 25, 50, 75, 100}, 2}},
+    {SettingItem::PLAYER_NVIDIA_TARGET_FPS, {"player_nvidia_target_fps", {"60 FPS", "120 FPS", "144 FPS"},
+                                            {60, 120, 144}, 1}},
     {SettingItem::PLAYER_EXIT_FULLSCREEN_ON_END, {"player_exit_fullscreen_on_end", {}, {}, 1}},
     {SettingItem::PLAYER_WINDOW_FULLSCREEN_ON_APP_FULLSCREEN, {"player_window_fullscreen_on_app_fullscreen", {}, {}, 0}},
     {SettingItem::PLAYER_AUTO_FULLSCREEN, {"player_auto_fullscreen", {}, {}, 0}},
@@ -480,6 +495,49 @@ void ProgramConfig::saveHomeWindowState() {
     setSettingItem(SettingItem::HOME_WINDOW_STATE, fmt::format("{},{}x{},{}x{}", monitor, width, height, xPos, yPos));
 }
 
+void ProgramConfig::setFrameRateLimit(size_t fps) {
+#ifdef WILI_NVIDIA_VIDEO_AUTO
+    // On Windows the UI's sleep_for(8 ms) can take a full 15.6 ms clock tick. This prevents
+    // 60 fps video from ever reaching the 2x flow budget with the 120 fps setting.
+    struct FrameTimer {
+        HANDLE handle = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                               TIMER_MODIFY_STATE | SYNCHRONIZE);
+        size_t limit = 0;
+        brls::Time deadline = 0;
+
+        FrameTimer() {
+            if (handle) brls::Application::getRunLoopEvent()->subscribe([this]() { wait(); });
+        }
+        ~FrameTimer() { if (handle) CloseHandle(handle); }
+
+        void wait() {
+            if (!limit) return;
+            auto now = brls::getCPUTimeUsec();
+            const auto interval = brls::Time(1000000 / limit);
+            if (deadline > now) {
+                LARGE_INTEGER due{};
+                due.QuadPart = -10 * (deadline - now);  // Relative time in 100 ns units.
+                if (!SetWaitableTimer(handle, &due, 0, nullptr, nullptr, FALSE) ||
+                    WaitForSingleObject(handle, 100) != WAIT_OBJECT_0) {
+                    brls::Application::setLimitedFPS(limit);
+                    limit = 0;
+                    return;
+                }
+                now = brls::getCPUTimeUsec();
+            }
+            // Keep the target cadence across small wake-up delays. Never catch up after a stall.
+            if (now >= deadline + interval) deadline = now;
+            deadline += interval;
+        }
+    };
+    static FrameTimer timer;
+    timer.deadline = 0;
+    timer.limit = timer.handle && fps >= 30 && fps <= 144 ? fps : 0;
+    if (timer.limit) fps = 0;
+#endif
+    brls::Application::setLimitedFPS(fps);
+}
+
 void ProgramConfig::load() {
     const std::string path = this->getConfigDir() + "/wiliwili_config.json";
 
@@ -699,7 +757,7 @@ void ProgramConfig::load() {
 
     // 初始化FPS限制
     int limitedFPS = getSettingItem(SettingItem::LIMITED_FPS, 0);
-    brls::Application::setLimitedFPS(limitedFPS);
+    setFrameRateLimit(limitedFPS);
     VideoContext::swapInterval = limitedFPS == 0 ? getSettingItem(SettingItem::SWAP_INTERVAL, 1) : 0;
 
     // 初始化进入闲置状态需要的时间 (ms);
@@ -898,6 +956,9 @@ int ProgramConfig::getStringOptionIndex(SettingItem item) {
 }
 
 void ProgramConfig::save() {
+#ifdef WILI_NVIDIA_VIDEO_AUTO
+    if (NVIDIA_DEMO) return;
+#endif
     const std::string path = this->getConfigDir() + "/wiliwili_config.json";
     // fs is defined in cpr/cpr.h
 #ifndef IOS
@@ -1129,6 +1190,9 @@ std::string ProgramConfig::getHomePath() {
 }
 
 std::string ProgramConfig::getConfigDir() {
+#ifdef WILI_NVIDIA_VIDEO_AUTO
+    if (NVIDIA_DEMO) return "./nvidia-demo-profile";
+#endif
 #ifdef __SWITCH__
     return "/config/wiliwili";
 #elif defined(PS4)

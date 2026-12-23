@@ -58,6 +58,9 @@ struct GLShader {
 #endif
 
 #include "utils/event_helper.hpp"
+#ifdef WILI_NVIDIA_VIDEO
+#include "view/nvidia_video.hpp"
+#endif
 
 #ifdef MPV_BUNDLE_DLL
 #include <MemoryModule.h>
@@ -100,6 +103,9 @@ extern mpvGetPropertyStringFunc mpvGetPropertyString;
 extern mpvFreeNodeContentsFunc mpvFreeNodeContents;
 extern mpvSetOptionFunc mpvSetOption;
 extern mpvFreeFunc mpvFree;
+#ifdef WILI_NVIDIA_VIDEO
+extern decltype(&mpv_render_context_get_info) mpvRenderContextGetInfo;
+#endif
 extern mpvRenderContextCreateFunc mpvRenderContextCreate;
 extern mpvRenderContextSetUpdateCallbackFunc mpvRenderContextSetUpdateCallback;
 extern mpvRenderContextRenderFunc mpvRenderContextRender;
@@ -124,6 +130,7 @@ extern mpvClientApiVersionFunc mpvClientApiVersion;
 #define mpvSetOption mpv_set_option
 #define mpvFree mpv_free
 #define mpvRenderContextCreate mpv_render_context_create
+#define mpvRenderContextGetInfo mpv_render_context_get_info
 #define mpvRenderContextSetUpdateCallback mpv_render_context_set_update_callback
 #define mpvRenderContextRender mpv_render_context_render
 #define mpvRenderContextReportSwap mpv_render_context_report_swap
@@ -137,6 +144,13 @@ public:
     MPVCore();
 
     ~MPVCore();
+
+#ifdef WILI_NVIDIA_VIDEO
+    void configureNvidiaVideo();
+    void setNvidiaSharpness(int percent);
+    void setNvidiaTargetFps(unsigned fps);
+    std::string nvidiaVideoStatus() const;
+#endif
 
     /// Get MPV States
 
@@ -430,7 +444,19 @@ private:
         {MPV_RENDER_PARAM_INVALID, nullptr},
     };
 #elif defined(BOREALIS_USE_D3D11)
-    mpv_d3d11_fbo mpv_fbo;
+#ifdef WILI_NVIDIA_VIDEO
+    std::unique_ptr<wiliwili::video::NvidiaVideo> nvidiaVideo;
+    wiliwili::video::Playback nvidiaPlayback;
+    double estimatedFps = 0;
+    bool buffering = false;
+    bool flowOwnsTiming = false;
+    unsigned nvidiaFrameLimit = 0;
+    void syncNvidiaLimit(unsigned fps);
+    bool restoreInterpolation = false;
+    bool drawNvidiaVideo(ID3D11Texture2D* output);
+    void syncMpvInterpolation(bool active);
+#endif
+    mpv_d3d11_fbo mpv_fbo{};
     mpv_render_param mpv_params[2] = {
         {MPV_RENDER_PARAM_D3D11_FBO, &mpv_fbo},
         {MPV_RENDER_PARAM_INVALID, nullptr},
@@ -479,7 +505,7 @@ private:
 #endif
 
 #ifdef MPV_BUNDLE_DLL
-    HMEMORYMODULE dll;
+    HMEMORYMODULE dll = nullptr;
 #endif
 
     // MPV 内部事件，传递内容为: 事件类型

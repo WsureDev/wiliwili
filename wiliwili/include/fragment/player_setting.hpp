@@ -39,6 +39,10 @@ public:
 
     void setupCommonSetting();
 
+#ifdef WILI_NVIDIA_VIDEO
+    static void setupNvidiaVideo(brls::View* root);
+#endif
+
     void setupSubtitle();
 
     void hideHistoryCell();

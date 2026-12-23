@@ -7,6 +7,10 @@
 
 class Intent {
 public:
+#ifdef WILI_NVIDIA_VIDEO_AUTO
+    enum class NvidiaDemoMode { Compare, Capture, Benchmark };
+    static bool runNvidiaDemo(NvidiaDemoMode mode);
+#endif
     // 开启各类视频
     static void openAV(const std::string& avid, uint64_t cid = 0, int progress = -1);
     static void openBV(const std::string& bvid, uint64_t cid = 0, int progress = -1);

@@ -1,0 +1,3 @@
+/build-nvidia.cmd text eol=crlf
+/scripts/RTX-Demo.cmd text eol=crlf
+/scripts/build_windows_nvidia.sh text eol=lf

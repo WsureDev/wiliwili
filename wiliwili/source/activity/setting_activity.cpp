@@ -16,6 +16,7 @@
 #include "activity/search_activity_tv.hpp"
 #include "activity/hint_activity.hpp"
 #include "fragment/setting_network.hpp"
+#include "fragment/player_setting.hpp"
 #include "fragment/test_rumble.hpp"
 #include "utils/config_helper.hpp"
 #include "utils/vibration_helper.hpp"
@@ -345,14 +346,14 @@ void SettingActivity::onContentAvailable() {
                               // 垂直同步
                               ProgramConfig::instance().setSettingItem(SettingItem::LIMITED_FPS, 0);
                               ProgramConfig::instance().setSettingItem(SettingItem::SWAP_INTERVAL, data + 1);
-                              brls::Application::setLimitedFPS(0);
+                              ProgramConfig::setFrameRateLimit(0);
                               brls::Application::setSwapInterval(data + 1);
                           } else {
                               // 限制帧数
                               int fps = fpsOption.rawOptionList[data - 3];
                               ProgramConfig::instance().setSettingItem(SettingItem::LIMITED_FPS, fps);
                               ProgramConfig::instance().setSettingItem(SettingItem::SWAP_INTERVAL, 0);
-                              brls::Application::setLimitedFPS(fps);
+                              ProgramConfig::setFrameRateLimit(fps);
                               brls::Application::setSwapInterval(0);
                           }
                           return true;
@@ -689,6 +690,10 @@ void SettingActivity::onContentAvailable() {
                        MPVCore::HARDWARE_DEC = value;
                        MPVCore::instance().restart();
                    });
+#endif
+
+#ifdef WILI_NVIDIA_VIDEO
+    PlayerSetting::setupNvidiaVideo(getContentView());
 #endif
 
     /// Auto Play when open video detail page

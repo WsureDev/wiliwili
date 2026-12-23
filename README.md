@@ -247,6 +247,8 @@ sudo xargs -a build/install_manifest.txt rm
 
 #### Windows
 
+Windows x64 的 Direct3D 11 版本可运行 `build-nvidia.cmd` 构建。[NVIDIA 超分与光流插帧说明](docs/nvidia-video.md)包含依赖、自检和使用方法。
+
 ```shell
 # Windows: install dependencies (MSYS2 MinGW64)
 pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-make \

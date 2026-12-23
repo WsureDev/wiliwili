@@ -48,6 +48,10 @@ enum class SettingItem {
     PLAYER_INMEMORY_CACHE,
     PLAYER_HWDEC,
     PLAYER_HWDEC_CUSTOM,
+    PLAYER_NVIDIA_VSR,
+    PLAYER_NVIDIA_SHARPNESS,
+    PLAYER_NVIDIA_FLOW,
+    PLAYER_NVIDIA_TARGET_FPS,
     PLAYER_EXIT_FULLSCREEN_ON_END,
     PLAYER_WINDOW_FULLSCREEN_ON_APP_FULLSCREEN, // 应用内全屏时同步切换窗口全屏
     PLAYER_DEFAULT_SPEED,
@@ -192,6 +196,9 @@ typedef struct ProgramOption {
 
 class ProgramConfig : public brls::Singleton<ProgramConfig> {
 public:
+#ifdef WILI_NVIDIA_VIDEO_AUTO
+    inline static bool NVIDIA_DEMO = false;
+#endif
     ProgramConfig();
     ProgramConfig(const ProgramConfig& config);
     void setProgramConfig(const ProgramConfig& conf);
@@ -215,6 +222,7 @@ public:
 
     void loadHomeWindowState();
     void saveHomeWindowState();
+    static void setFrameRateLimit(size_t fps);
 
     template <typename T>
     T getSettingItem(SettingItem item, T defaultValue) {

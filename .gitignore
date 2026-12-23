@@ -21,6 +21,7 @@ repo/
 /winrt/AppxManifest.xml
 libromfs-generator
 build-*
+!build-nvidia.cmd
 android-project
 *.deb
 *.dmp

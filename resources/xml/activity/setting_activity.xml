@@ -57,6 +57,25 @@
 
                         </brls:Box>
                         <brls:Header
+                                id="setting/video/nvidia_header"
+                                width="auto"
+                                height="auto"
+                                title="@i18n/wiliwili/setting/app/playback/nvidia_header"
+                                visibility="gone"
+                                marginBottom="0px"/>
+                        <brls:Box
+                                id="setting/video/nvidia_box"
+                                width="100%"
+                                height="auto"
+                                axis="column"
+                                visibility="gone"
+                                marginBottom="30px">
+                            <brls:BooleanCell id="setting/video/nvidia_flow"/>
+                            <SelectorCell id="setting/video/nvidia_target"/>
+                            <brls:BooleanCell id="setting/video/nvidia_vsr"/>
+                            <SelectorCell id="setting/video/nvidia_sharpness"/>
+                        </brls:Box>
+                        <brls:Header
                                 width="auto"
                                 height="auto"
                                 title="@i18n/wiliwili/setting/app/playback/format"
