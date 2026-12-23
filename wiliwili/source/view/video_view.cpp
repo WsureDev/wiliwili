@@ -299,6 +299,11 @@ VideoView::VideoView() {
 
     /// 清晰度按钮
     auto qualityFunc = [this](...) {
+#if defined(ANDROID) && !defined(NDEBUG)
+        brls::Logger::info("WiliwiliQuality request input={} depth={}",
+            static_cast<int>(brls::Application::getInputType()),
+            brls::Application::getActivitiesStack().size());
+#endif
         CHECK_OSD(true);
         APP_E->fire(VideoView::QUALITY_CHANGE, nullptr);
         return true;

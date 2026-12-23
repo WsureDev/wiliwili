@@ -633,6 +633,8 @@ void SettingActivity::onContentAvailable() {
     selectorInmemory->init("wiliwili/setting/app/playback/in_memory_cache"_i18n,
 #ifdef __PSV__
                            {"0MB (" + "hints/off"_i18n + ")", "1MB", "5MB", "10MB"},
+#elif defined(ANDROID)
+                           {"0MB (" + "hints/off"_i18n + ")", "64MB", "100MB", "256MB", "512MB", "1024MB"},
 #else
         {"0MB (" + "hints/off"_i18n + ")", "10MB", "20MB", "50MB", "100MB"},
 #endif

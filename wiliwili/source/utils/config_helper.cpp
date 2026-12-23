@@ -25,6 +25,10 @@
 #include "utils/image_helper.hpp"
 #include "utils/config_helper.hpp"
 
+#ifdef ANDROID
+#include <SDL2/SDL.h>
+#endif
+
 #include "pystring.h"
 #include "utils/crash_helper.hpp"
 #include "utils/vibration_helper.hpp"
@@ -192,7 +196,7 @@ std::unordered_map<SettingItem, ProgramOption> ProgramConfig::SETTING_MAP = {
     {SettingItem::PLAYER_HIGHLIGHT_BAR, {"player_highlight_bar", {}, {}, 0}},
     {SettingItem::PLAYER_SKIP_OPENING_CREDITS, {"player_skip_opening_credits", {}, {}, 1}},
     {SettingItem::PLAYER_LOW_QUALITY, {"player_low_quality", {}, {}, 1}},
-#if defined(IOS) || defined(__PSV__) || defined(__SWITCH__)
+#if defined(IOS) || defined(ANDROID) || defined(__PSV__) || defined(__SWITCH__)
     {SettingItem::PLAYER_HWDEC, {"player_hwdec", {}, {}, 1}},
 #else
     {SettingItem::PLAYER_HWDEC, {"player_hwdec", {}, {}, 0}},
@@ -228,6 +232,10 @@ std::unordered_map<SettingItem, ProgramOption> ProgramConfig::SETTING_MAP = {
 #elif defined(__SWITCH__)
     {SettingItem::PLAYER_INMEMORY_CACHE,
      {"player_inmemory_cache", {"0MB", "10MB", "20MB", "50MB", "100MB"}, {0, 10, 20, 50, 100}, 0}},
+#elif defined(ANDROID)
+    {SettingItem::PLAYER_INMEMORY_CACHE,
+     {"player_inmemory_cache", {"0MB", "64MB", "100MB", "256MB", "512MB", "1024MB"},
+      {0, 64, 100, 256, 512, 1024}, 3}},
 #else
     {SettingItem::PLAYER_INMEMORY_CACHE,
      {"player_inmemory_cache", {"0MB", "10MB", "20MB", "50MB", "100MB"}, {0, 10, 20, 50, 100}, 1}},
@@ -304,6 +312,10 @@ std::unordered_map<SettingItem, ProgramOption> ProgramConfig::SETTING_MAP = {
 
     /// Custom
     {SettingItem::UP_FILTER, {"up_filter", {}, {}, 0}},
+    {SettingItem::HOME_FILTER_ADS, {"home_filter_ads", {}, {}, 1}},
+    {SettingItem::LIVE_PARENT_AREA_FILTER, {"live_parent_area_filter", {}, {}, 0}},
+    {SettingItem::LIVE_AREA_FILTER, {"live_area_filter", {}, {}, 0}},
+    {SettingItem::LIVE_AREA_CATALOG, {"live_area_catalog", {}, {}, 0}},
     {SettingItem::LIVE_DANMAKU_FILTER_LEVEL, {"live_danmaku_filter_level", {}, {}, 0}},
     {SettingItem::CUSTOM_THEME_COLOR, {"custom_theme_color", {}, {}, 0}},
 };
@@ -829,6 +841,8 @@ void ProgramConfig::load() {
 
     // 加载屏蔽的up主
     ProgramConfig::instance().upFilter = getSettingItem(SettingItem::UP_FILTER, std::unordered_set<uint64_t>{});
+    liveParentAreaFilter = getSettingItem(SettingItem::LIVE_PARENT_AREA_FILTER, std::unordered_set<int>{16});
+    liveAreaFilter = getSettingItem(SettingItem::LIVE_AREA_FILTER, std::unordered_set<int>{});
 
     // 检查不欢迎名单
     wiliwili::checkBanList();
@@ -1123,6 +1137,8 @@ std::string ProgramConfig::getHomePath() {
     return "/";
 #elif defined(_WIN32)
     return std::string(getenv("HOMEPATH"));
+#elif defined(ANDROID)
+    return std::string(SDL_AndroidGetInternalStoragePath());
 #else
     return std::string(getenv("HOME"));
 #endif
@@ -1135,6 +1151,8 @@ std::string ProgramConfig::getConfigDir() {
     return "/data/wiliwili";
 #elif defined(__PSV__)
     return "ux0:/data/wiliwili";
+#elif defined(ANDROID)
+    return std::string(SDL_AndroidGetInternalStoragePath()) + "/wiliwili";
 #elif defined(IOS)
     CFURLRef homeURL = CFCopyHomeDirectoryURL();
     if (homeURL != nullptr) {

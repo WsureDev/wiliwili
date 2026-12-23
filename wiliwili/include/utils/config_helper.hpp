@@ -103,6 +103,10 @@ enum class SettingItem {
     HTTP_CONNECTION_TIMEOUT,
     HTTP_DNS_CACHE_TIMEOUT,
     UP_FILTER,
+    HOME_FILTER_ADS,
+    LIVE_PARENT_AREA_FILTER,
+    LIVE_AREA_FILTER,
+    LIVE_AREA_CATALOG,
     LIVE_DANMAKU_FILTER_LEVEL,
     LIVE_SIDEBAR_DANMAKU_COUNT, // 直播间侧边栏弹幕数量上限
     SHORTCUT_REFRESH, // 刷新快捷键
@@ -304,6 +308,8 @@ public:
     std::string httpProxy;
     std::string httpsProxy;
     std::unordered_set<uint64_t> upFilter; // 此列表中的up主在推荐页面将不显示
+    std::unordered_set<int> liveParentAreaFilter{16};
+    std::unordered_set<int> liveAreaFilter;
 
     static std::unordered_map<SettingItem, ProgramOption> SETTING_MAP;
 };

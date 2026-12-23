@@ -1,0 +1,76 @@
+diff --git a/library/lib/core/application.cpp b/library/lib/core/application.cpp
+index a45103da2747e71b2367e4ad59fab26e3c073849..71db94f23edef53c4f4ec32bedfc7d3b7c13b3aa 100644
+--- a/library/lib/core/application.cpp
++++ b/library/lib/core/application.cpp
+@@ -584,6 +584,10 @@ void Application::navigate(FocusDirection direction, bool repeating)
+ 
+ void Application::onControllerButtonPressed(enum ControllerButton button, bool repeating)
+ {
++#if defined(ANDROID) && !defined(NDEBUG)
++    Logger::info("WiliwiliInput controller button={} repeat={} depth={}",
++        static_cast<int>(button), repeating, activitiesStack.size());
++#endif
+ 
+     // Actions
+     if (Application::handleAction(ACTION_GAMEPAD, button, repeating))
+@@ -904,6 +908,9 @@ void Application::giveFocus(View* view)
+ 
+ bool Application::popActivity(TransitionAnimation animation, std::function<void(void)> cb, bool free)
+ {
++#if defined(ANDROID) && !defined(NDEBUG)
++    Logger::info("WiliwiliInput activity-pop depth={}", activitiesStack.size());
++#endif
+     if (Application::activitiesStack.size() <= 1) // never pop the first activity
+         return false;
+ 
+diff --git a/library/lib/platforms/sdl/sdl_input.cpp b/library/lib/platforms/sdl/sdl_input.cpp
+index 52b31e188071ee2b94def485c1c4e73a1737f3d5..b44bbe14aaa14432b91ab47602e08f5ee21774a3 100644
+--- a/library/lib/platforms/sdl/sdl_input.cpp
++++ b/library/lib/platforms/sdl/sdl_input.cpp
+@@ -363,6 +363,31 @@ static inline int getKeyboardKeys(SDL_Scancode code)
+ 
+ static int sdlEventWatcher(void* data, SDL_Event* event)
+ {
++#if defined(ANDROID) && !defined(NDEBUG)
++    if (event->type == SDL_MOUSEBUTTONDOWN || event->type == SDL_MOUSEBUTTONUP)
++    {
++        Logger::info("WiliwiliInput sdl-mouse type={} which={} button={} clicks={} x={} y={}",
++            event->type, event->button.which, event->button.button, event->button.clicks,
++            event->button.x, event->button.y);
++    }
++    else if (event->type == SDL_FINGERDOWN || event->type == SDL_FINGERUP)
++    {
++        Logger::info("WiliwiliInput sdl-touch type={} device={} finger={} x={} y={}",
++            event->type, event->tfinger.touchId, event->tfinger.fingerId,
++            event->tfinger.x, event->tfinger.y);
++    }
++    else if (event->type == SDL_KEYDOWN || event->type == SDL_KEYUP)
++    {
++        Logger::info("WiliwiliInput sdl-key type={} scan={} key={} repeat={}",
++            event->type, static_cast<int>(event->key.keysym.scancode),
++            event->key.keysym.sym, static_cast<int>(event->key.repeat));
++    }
++    else if (event->type == SDL_CONTROLLERBUTTONDOWN || event->type == SDL_CONTROLLERBUTTONUP)
++    {
++        Logger::info("WiliwiliInput sdl-pad type={} device={} button={} state={}",
++            event->type, event->cbutton.which, event->cbutton.button, event->cbutton.state);
++    }
++#endif
+     if (event->type == SDL_CONTROLLERDEVICEADDED)
+     {
+         SDL_GameController* controller = SDL_GameControllerOpen(event->cdevice.which);
+@@ -413,6 +438,14 @@ SDLInputManager::SDLInputManager(SDL_Window* window)
+     }
+ 
+     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
++#ifdef ANDROID
++    // Borealis already handles the real mouse, so a synthetic touch would click twice.
++    SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
++#endif
++#if defined(ANDROID) && !defined(NDEBUG)
++    Logger::info("WiliwiliInput mouse-touch-enabled={}",
++        SDL_GetHintBoolean(SDL_HINT_MOUSE_TOUCH_EVENTS, SDL_TRUE) == SDL_TRUE);
++#endif
+ 
+     int controllersCount = SDL_NumJoysticks();
+     brls::Logger::info("joystick num: {}", controllersCount);

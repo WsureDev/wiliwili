@@ -101,32 +101,56 @@ void LiveActivity::setCommonData() {
             size_t now =
                 std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now() - _zero).count();
             this->video->setStatusLabelLeft(wiliwili::sec2Time(now - liveRoomPlayInfo.live_time));
+        } else if (e == MPV_LOADED) {
+            if (!waitingForSources) {
+                cancelPlaybackRetry();
+                refreshedSources = false;
+                // A later disconnect needs fresh URLs, the original set may have expired.
+                nextSource = liveUrl.routes.size();
+            }
         } else if (e == MPV_FILE_ERROR) {
+            if (waitingForSources || errorDelayIter != 0) {
+                return;
+            }
+            const auto error = MPVCore::instance().mpv_error_code;
+            if (error == MPV_ERROR_UNKNOWN_FORMAT || error == MPV_ERROR_LOADING_FAILED) {
+                if (playNextSource()) {
+                    return;
+                }
+                if (!refreshedSources) {
+                    this->video->setStatusLabelLeft("重新获取直播地址…");
+                    this->retryRequestData();
+                    return;
+                }
+            }
             this->video->showOSD(false);
             this->video->setStatusLabelLeft("播放错误");
 
-            switch (MPVCore::instance().mpv_error_code) {
+            switch (error) {
                 case MPV_ERROR_UNKNOWN_FORMAT:
-                    this->video->setOnlineCount("暂不支持当前视频格式");
+                    this->video->setOnlineCount("直播流无法识别，请重试");
                     break;
                 case MPV_ERROR_LOADING_FAILED:
-                    this->video->setOnlineCount("加载失败");
-                    // 加载失败时，获取直播间信息，查看是否直播间已经关闭
-                    // 如果直播间信息获取失败，则认定为断网，每隔N秒重试一次
-                    this->retryRequestData();
+                    this->video->setOnlineCount("直播加载失败，请重试");
                     break;
                 default:
-                    this->video->setOnlineCount({mpvErrorString(MPVCore::instance().mpv_error_code)});
+                    this->video->setOnlineCount({mpvErrorString(error)});
             }
         } else if (e == END_OF_FILE) {
             // flv 直播遇到网络错误不会报错，而是输出 END_OF_FILE
             // 直播间关闭时也可能进入这里
             this->retryRequestData();
+        } else if (e == MpvEventEnum::RESTART) {
+            this->requestPlayback();
         }
     });
 }
 
 void LiveActivity::setVideoQuality() {
+#if defined(ANDROID) && !defined(NDEBUG)
+    brls::Logger::info("WiliwiliQuality live-open choices={} depth={}",
+        this->liveUrl.accept_qn.size(), brls::Application::getActivitiesStack().size());
+#endif
     if (this->liveUrl.accept_qn.empty()) return;
 
     ASYNC_RETAIN
@@ -134,9 +158,15 @@ void LiveActivity::setVideoQuality() {
         ASYNC_RELEASE
         auto dropdown = BaseDropdown::text(
             "wiliwili/player/quality"_i18n, this->getQualityDescriptionList(),
-            [this](int selected) {
-                defaultQuality = liveUrl.accept_qn[selected];
-                this->requestData(this->liveData.roomid);
+            [this, choices = liveUrl.accept_qn](int selected) {
+                if (selected < 0 || static_cast<size_t>(selected) >= choices.size()) {
+                    return;
+                }
+                defaultQuality = choices[selected];
+#if defined(ANDROID) && !defined(NDEBUG)
+                brls::Logger::info("WiliwiliQuality live-selected index={} code={}", selected, defaultQuality);
+#endif
+                this->requestPlayback();
             },
             this->getCurrentQualityIndex());
 
@@ -235,7 +265,7 @@ void LiveActivity::onContentAvailable()
     this->video->setStatusLabelLeft("");
     this->video->setCustomToggleAction([this]() {
         if (MPVCore::instance().isStopped()) {
-            this->onLiveData(this->liveRoomPlayInfo);
+            this->requestPlayback();
         } else if (MPVCore::instance().isPaused()) {
             MPVCore::instance().resume();
         } else {
@@ -260,7 +290,7 @@ void LiveActivity::onContentAvailable()
                          });
 
     // 根据房间号重新获取高清播放链接
-    this->requestData(liveData.roomid);
+    this->requestPlayback();
 
     // 连接直播弹幕 - 确保g_liveActivity在此之前已初始化
     this->requestLiveDanmakuToken(this->liveData.roomid);
@@ -292,6 +322,7 @@ int LiveActivity::getCurrentQualityIndex() {
 
 void LiveActivity::onLiveData(const bilibili::LiveRoomPlayInfo &result)
 {
+    waitingForSources = false;
     brls::Logger::debug("LiveActivity: onLiveData");
     // 判断房间是否被封禁
     if (result.is_locked) {
@@ -370,13 +401,7 @@ void LiveActivity::onLiveData(const bilibili::LiveRoomPlayInfo &result)
             });
     }
 
-    // todo: 允许使用备用链接
-    for (const auto& i : liveUrl.url_info) {
-        auto url = i.host + liveUrl.base_url + i.extra;
-
-        // 设置视频链接
-        brls::Logger::debug("Live stream url: {}", url);
-        this->video->setUrl(url);
+    if (playNextSource()) {
         return;
     }
 
@@ -492,6 +517,7 @@ void LiveActivity::onDanmakuInfo(int roomid, const bilibili::LiveDanmakuinfo& in
 }
 
 void LiveActivity::onError(const std::string& error) {
+    waitingForSources = false;
     brls::Logger::error("ERROR request live data: {}", error);
     this->video->showOSD(false);
     this->video->setOnlineCount(error);
@@ -538,13 +564,50 @@ void LiveActivity::onNeedPay(const std::string& msg, const std::string& link, co
     dialog->open();
 }
 
+void LiveActivity::cancelPlaybackRetry() {
+    if (errorDelayIter != 0) {
+        brls::cancelDelay(errorDelayIter);
+        errorDelayIter = 0;
+    }
+}
+
+void LiveActivity::requestPlayback(bool refresh) {
+    cancelPlaybackRetry();
+    waitingForSources = true;
+    refreshedSources = refresh;
+    nextSource = 0;
+    this->requestData(liveData.roomid);
+}
+
+bool LiveActivity::playNextSource() {
+    if (nextSource >= liveUrl.routes.size()) {
+        return false;
+    }
+    const auto& source = liveUrl.routes[nextSource++];
+    brls::Logger::info("LiveSource room={} qn={} route={}/{} format={} codec={} refresh={}",
+                       liveData.roomid, liveUrl.current_qn, nextSource, liveUrl.routes.size(),
+                       source.format, source.codec, refreshedSources);
+    if (nextSource > 1) {
+        this->video->setStatusLabelLeft("切换直播线路…");
+    } else {
+        this->video->setStatusLabelLeft("");
+    }
+    this->video->setUrl(source.url);
+    return true;
+}
+
 void LiveActivity::retryRequestData() {
-    // 每隔一段时间自动重试
-    brls::cancelDelay(errorDelayIter);
-    ASYNC_RETAIN
-    errorDelayIter = brls::delay(2000, [ASYNC_TOKEN]() {
-        ASYNC_RELEASE
-        if (!MPVCore::instance().isPlaying()) this->requestData(liveData.roomid);
+    if (waitingForSources || errorDelayIter != 0) {
+        return;
+    }
+    errorDelayIter = brls::delay(2000, [this, state = threadState]() {
+        if (!state->isActive.load(std::memory_order_acquire)) {
+            return;
+        }
+        errorDelayIter = 0;
+        if (!MPVCore::instance().isPlaying()) {
+            this->requestPlayback(true);
+        }
     });
 }
 
@@ -866,7 +929,7 @@ LiveActivity::~LiveActivity() {
     
     // 取消延时任务
     brls::cancelDelay(toggleDelayIter);
-    brls::cancelDelay(errorDelayIter);
+    cancelPlaybackRetry();
     brls::cancelDelay(scExpiryCheckIter);
     
     // 清空置顶SC数据

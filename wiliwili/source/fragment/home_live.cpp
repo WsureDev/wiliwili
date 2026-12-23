@@ -14,6 +14,7 @@
 #include "utils/image_helper.hpp"
 #include "utils/activity_helper.hpp"
 #include "utils/shortcut_helper.hpp"
+#include "utils/config_helper.hpp"
 
 using namespace brls::literals;
 
@@ -337,19 +338,29 @@ HomeLive::HomeLive() {
 }
 
 void HomeLive::onLiveList(const bilibili::LiveVideoListResult& result, int index) {
-    brls::Threading::sync([this, result, index]() {
+    brls::Threading::sync([this, received = result, index]() {
+        bilibili::LiveVideoListResult filtered;
+        filtered.reserve(received.size());
+        const auto& config = ProgramConfig::instance();
+        for (const auto& room : received) {
+            if (!room.isBlockedBy(config.liveParentAreaFilter, config.liveAreaFilter)) {
+                filtered.push_back(room);
+            }
+        }
+        brls::Logger::info("WiliwiliFilter live page={} received={} blocked={} shown={}",
+            index, received.size(), received.size() - filtered.size(), filtered.size());
         auto* datasource = dynamic_cast<DataSourceLiveVideoList*>(recyclingGrid->getDataSource());
         if (datasource && index != 1) {
-            if (result.empty()) return;
-            if (!result.empty()) {
-                datasource->appendData(result);
+            if (filtered.empty()) return;
+            if (!filtered.empty()) {
+                datasource->appendData(filtered);
                 recyclingGrid->notifyDataChanged();
             }
         } else {
-            if (result.empty())
+            if (filtered.empty())
                 recyclingGrid->setEmpty();
             else
-                recyclingGrid->setDataSource(new DataSourceLiveVideoList(result));
+                recyclingGrid->setDataSource(new DataSourceLiveVideoList(filtered));
         }
     });
 }

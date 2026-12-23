@@ -147,8 +147,10 @@
                         width="auto"
                         height="auto"
                         title="@i18n/wiliwili/player/setting/equalizer/header"
+                        id="setting/equalizer/header"
                         marginBottom="0px"/>
                 <brls:Box
+                        id="setting/equalizer/box"
                         width="100%"
                         height="auto"
                         axis="column"

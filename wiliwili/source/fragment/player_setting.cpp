@@ -58,6 +58,14 @@ bool PlayerSetting::isTranslucent() { return true; }
 brls::View* PlayerSetting::getDefaultFocus() { return this->settings->getDefaultFocus(); }
 
 void PlayerSetting::setupCustomShaders() {
+    if (MPVCore::instance().usesNativeVideoSurface()) {
+        auto* hint = new brls::Label();
+        hint->setText("wiliwili/setting/app/playback/native_surface_filters_hint"_i18n);
+        hint->setFontSize(16);
+        hint->setMargins(10, 10, 10, 10);
+        shaderBox->addView(hint);
+        return;
+    }
     if (!ShaderHelper::instance().isAvailable()) {
         auto* cell = new brls::RadioCell();
         cell->title->setText("wiliwili/player/setting/common/wiki"_i18n);
@@ -301,6 +309,10 @@ void PlayerSetting::setupCommonSetting() {
                           MPVCore::instance().getGamma());
     setupEqualizerSetting(btnEqualizerHue, "wiliwili/player/setting/equalizer/hue"_i18n, SettingItem::PLAYER_HUE,
                           MPVCore::instance().getHue());
+    if (MPVCore::instance().usesNativeVideoSurface()) {
+        this->getView("setting/equalizer/header")->setVisibility(brls::Visibility::GONE);
+        this->getView("setting/equalizer/box")->setVisibility(brls::Visibility::GONE);
+    }
 }
 
 void PlayerSetting::setupEqualizerSetting(brls::SliderCell* cell, const std::string& title, SettingItem item,

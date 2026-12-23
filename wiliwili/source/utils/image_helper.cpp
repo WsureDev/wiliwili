@@ -210,6 +210,9 @@ void ImageHelper::requestImage() {
     session.SetTimeout(cpr::Timeout{bilibili::HTTP::TIMEOUT});
     session.SetConnectTimeout(cpr::ConnectTimeout{bilibili::HTTP::CONNECTION_TIMEOUT});
     session.SetVerifySsl(bilibili::HTTP::VERIFY);
+#ifdef ANDROID
+    session.SetSslOptions(cpr::Ssl(cpr::ssl::CaPath{"/system/etc/security/cacerts/"}));
+#endif
     session.SetProxies(bilibili::HTTP::PROXIES);
     session.SetUrl(cpr::Url{this->imageUrl});
     session.SetProgressCallback(cpr::ProgressCallback([this](...) -> bool { return !this->isCancel; }));

@@ -14,6 +14,16 @@
 #include "utils/crash_helper.hpp"
 #include "view/mpv_core.hpp"
 
+using namespace brls::literals;
+
+#ifdef ANDROID
+#include <SDL2/SDL.h>
+#include <jni.h>
+extern "C" {
+#include <libavcodec/jni.h>
+}
+#endif
+
 #ifdef MPV_BUNDLE_DLL
 mpvSetOptionStringFunc mpvSetOptionString;
 mpvObservePropertyFunc mpvObserveProperty;
@@ -48,7 +58,7 @@ mpvClientApiVersionFunc mpvClientApiVersion;
 #define SHADER_PRECISION "precision mediump float;\n"
 #elif defined(USE_GLES3)
 #define SHADER_VERSION "#version 300 es\n"
-#define SHADER_PRECISION "precision mediump float;\n"
+#define SHADER_PRECISION "precision highp float;\n"
 #else
 #define SHADER_VERSION "#version 150 core\n"
 #define SHADER_PRECISION ""
@@ -204,6 +214,9 @@ static inline float aspectConverter(const std::string &value) {
 
 void MPVCore::on_update(void *self) {
     brls::sync([]() {
+        if (!MPVCore::instance().getContext()) {
+            return;
+        }
         uint64_t flags = mpvRenderContextUpdate(MPVCore::instance().getContext());
 #if defined(MPV_NO_FB) || defined(BOREALIS_USE_DEKO3D) || defined(BOREALIS_USE_D3D11)
         // 直接绘制到屏幕上，需要屏幕每刷新一次绘制一次，在 MPVCore 的绘制函数内部处理
@@ -319,6 +332,34 @@ void MPVCore::init() {
     mpvSetOptionString(mpv, "vo", "libmpv");
     mpvSetOptionString(mpv, "pulse-latency-hacks", "no");
 
+#ifdef ANDROID
+    auto *env = static_cast<JNIEnv *>(SDL_AndroidGetJNIEnv());
+    JavaVM *vm = nullptr;
+    if (env && env->GetJavaVM(&vm) == JNI_OK) {
+        int status = av_jni_set_java_vm(vm, nullptr);
+        if (status < 0) {
+            brls::Logger::error("FFmpeg Java VM registration failed: {}", status);
+        } else {
+            brls::Logger::info("FFmpeg Java VM registered for Android hardware decoding");
+        }
+    } else {
+        brls::Logger::error("Android Java VM unavailable for hardware decoding");
+    }
+    if (HARDWARE_DEC) {
+        androidSurface = std::make_unique<AndroidVideoSurface>();
+        if (androidSurface->isValid()) {
+            int64_t window = androidSurface->windowId();
+            check_error(mpvSetOptionString(mpv, "vo", "mediacodec_embed"));
+            check_error(mpvSetOption(mpv, "wid", MPV_FORMAT_INT64, &window));
+            check_error(mpvSetOptionString(mpv, "video-timing-offset", "0.05"));
+            brls::Logger::info("MPV Android native Surface output enabled");
+        } else {
+            androidSurface.reset();
+            brls::Logger::error("Android video Surface unavailable; using libmpv copy-back output");
+        }
+    }
+#endif
+
     mpvSetOption(mpv, "brightness", MPV_FORMAT_DOUBLE, &MPVCore::VIDEO_BRIGHTNESS);
     mpvSetOption(mpv, "contrast", MPV_FORMAT_DOUBLE, &MPVCore::VIDEO_CONTRAST);
     mpvSetOption(mpv, "saturation", MPV_FORMAT_DOUBLE, &MPVCore::VIDEO_SATURATION);
@@ -349,14 +390,27 @@ void MPVCore::init() {
         brls::Logger::info("set memory cache: {}MB", MPVCore::INMEMORY_CACHE);
         mpvSetOptionString(mpv, "demuxer-max-bytes", fmt::format("{}MiB", MPVCore::INMEMORY_CACHE).c_str());
         mpvSetOptionString(mpv, "demuxer-max-back-bytes", fmt::format("{}MiB", MPVCore::INMEMORY_CACHE / 2).c_str());
+#ifdef ANDROID
+        check_error(mpvSetOptionString(mpv, "cache", "yes"));
+        check_error(mpvSetOptionString(mpv, "cache-secs", "20"));
+        check_error(mpvSetOptionString(mpv, "cache-pause-wait", "3"));
+#endif
     } else {
         mpvSetOptionString(mpv, "cache", "no");
     }
 
     // hardware decoding
     if (HARDWARE_DEC) {
-        mpvSetOptionString(mpv, "hwdec", PLAYER_HWDEC_METHOD.c_str());
-        brls::Logger::info("MPV hardware decode: {}", PLAYER_HWDEC_METHOD);
+        std::string decoderMethod = PLAYER_HWDEC_METHOD;
+#ifdef ANDROID
+        if (androidSurface) {
+            decoderMethod = "mediacodec";
+        } else {
+            decoderMethod = "mediacodec-copy";
+        }
+#endif
+        check_error(mpvSetOptionString(mpv, "hwdec", decoderMethod.c_str()));
+        brls::Logger::info("MPV hardware decode: {}", decoderMethod);
     } else {
         mpvSetOptionString(mpv, "hwdec", "no");
     }
@@ -418,6 +472,11 @@ void MPVCore::init() {
     check_error(mpvObserveProperty(mpv, 20, "gamma", MPV_FORMAT_DOUBLE));
     check_error(mpvObserveProperty(mpv, 21, "hue", MPV_FORMAT_DOUBLE));
 
+    bool createRenderContext = true;
+#ifdef ANDROID
+    createRenderContext = !androidSurface;
+#endif
+    if (createRenderContext) {
     // init renderer params
 #ifdef MPV_SW_RENDER
     mpv_render_param params[]{{MPV_RENDER_PARAM_API_TYPE, const_cast<char *>(MPV_RENDER_API_TYPE_SW)},
@@ -495,6 +554,8 @@ void MPVCore::init() {
         mpvTerminateDestroy(mpv);
         brls::fatal("failed to initialize mpv GL context");
     }
+    mpvRenderContextSetUpdateCallback(mpv_context, on_update, this);
+    }
 #ifdef BOREALIS_USE_D3D11
     wiliwili::initCrashDump();
 #endif
@@ -506,7 +567,6 @@ void MPVCore::init() {
     // set event callback
     mpvSetWakeupCallback(mpv, on_wakeup, this);
     // set render callback
-    mpvRenderContextSetUpdateCallback(mpv_context, on_update, this);
 
     focusSubscription = brls::Application::getWindowFocusChangedEvent()->subscribe([this](bool focus) {
         static bool playing = false;
@@ -559,6 +619,9 @@ void MPVCore::clean() {
         mpvTerminateDestroy(this->mpv);
         this->mpv = nullptr;
     }
+#ifdef ANDROID
+    androidSurface.reset();
+#endif
 }
 
 void MPVCore::restart() {
@@ -593,6 +656,11 @@ void MPVCore::uninitializeVideo() {
 }
 
 void MPVCore::initializeVideo() {
+#ifdef ANDROID
+    if (androidSurface) {
+        return;
+    }
+#endif
 #if defined(BOREALIS_USE_OPENGL) && !defined(MPV_SW_RENDER)
     // Get default framebuffer
 #if defined(IOS)
@@ -684,6 +752,11 @@ void MPVCore::initializeVideo() {
 void MPVCore::setFrameSize(brls::Rect r) {
     rect = r;
     if (std::isnan(rect.getWidth()) || std::isnan(rect.getHeight())) return;
+#ifdef ANDROID
+    if (androidSurface) {
+        return;
+    }
+#endif
 
 #ifdef MPV_SW_RENDER
 #ifdef BOREALIS_USE_D3D11
@@ -778,9 +851,41 @@ void MPVCore::setFrameSize(brls::Rect r) {
 #endif
 }
 
-bool MPVCore::isValid() { return mpv_context != nullptr; }
+bool MPVCore::isValid() {
+#ifdef ANDROID
+    if (androidSurface) {
+        return mpv != nullptr;
+    }
+#endif
+    return mpv_context != nullptr;
+}
+
+bool MPVCore::usesNativeVideoSurface() const {
+#ifdef ANDROID
+    return androidSurface != nullptr;
+#else
+    return false;
+#endif
+}
 
 void MPVCore::draw(brls::Rect area, float alpha) {
+#ifdef ANDROID
+    if (androidSurface) {
+        if (androidSurface->needsRebind() && !surfaceRestartPending) {
+            surfaceRestartPending = true;
+            brls::sync([this]() {
+                surfaceRestartPending = false;
+                restart();
+            });
+        }
+        float videoAlpha = alpha;
+        if (video_stopped) {
+            videoAlpha = 0;
+        }
+        androidSurface->draw(area, videoAlpha, video_aspect, VIDEO_ASPECT == "-3", VIDEO_ASPECT == "-2", VIDEO_MIRROR);
+        return;
+    }
+#endif
     if (mpv_context == nullptr) return;
     if (!(this->rect == area)) setFrameSize(area);
 
@@ -948,6 +1053,13 @@ void MPVCore::eventMainLoop() {
                 mpvCoreEvent.fire(MpvEventEnum::START_FILE);
 
                 mpvCoreEvent.fire(MpvEventEnum::LOADING_START);
+                break;
+            case MPV_EVENT_VIDEO_RECONFIG:
+#ifdef ANDROID
+                if (androidSurface) {
+                    androidSurface->setVideoSize(getInt("video-params/dw"), getInt("video-params/dh"));
+                }
+#endif
                 break;
             case MPV_EVENT_PLAYBACK_RESTART:
                 // event 21: 开始播放文件（一般是播放或调整进度结束之后触发）
@@ -1245,6 +1357,11 @@ void MPVCore::setAspect(const std::string &value) {
 
 void MPVCore::setMirror(bool value) {
     MPVCore::VIDEO_MIRROR = value;
+#ifdef ANDROID
+    if (androidSurface) {
+        return;
+    }
+#endif
 #ifndef BOREALIS_USE_GXM
     command_async("set", "vf", value ? "hflip" : "");
     setHwdecCopyMode(value);
@@ -1252,6 +1369,11 @@ void MPVCore::setMirror(bool value) {
 }
 
 void MPVCore::setHwdecCopyMode(bool value) {
+#ifdef ANDROID
+    if (androidSurface) {
+        return;
+    }
+#endif
     // 如果正在使用硬解，那么将硬解更新为 auto-copy，避免直接硬解因为不经过 cpu 处理导致镜像翻转、滤镜无效
     if (MPVCore::HARDWARE_DEC) {
         std::string hwdec = value ? "auto-copy" : MPVCore::PLAYER_HWDEC_METHOD;
@@ -1355,6 +1477,12 @@ void MPVCore::disableDimming(bool disable) {
 
 void MPVCore::setShader(const std::string &profile, const std::string &shaders,
                         const std::vector<std::vector<std::string>> &settings, bool reset) {
+#ifdef ANDROID
+    if (androidSurface && (!shaders.empty() || !settings.empty())) {
+        brls::Application::notify("wiliwili/setting/app/playback/native_surface_filters_hint"_i18n);
+        return;
+    }
+#endif
     brls::Logger::info("Set shader [{}]: {}", profile, shaders);
 
     // 如果之前设置的shader包含mpv配置，就需要重置一下

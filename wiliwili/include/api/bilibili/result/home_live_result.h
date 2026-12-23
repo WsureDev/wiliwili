@@ -6,6 +6,7 @@
 
 #include "nlohmann/json.hpp"
 #include "user_result.h"
+#include <unordered_set>
 
 namespace bilibili {
 
@@ -157,8 +158,16 @@ public:
     int online;
     std::string cover;
     std::string area_name;
+    int area_id = 0;
+    int parent_area_id = 0;
+    std::string parent_area_name;
     bool following = false;  //是否为我关注的主播，自定义数据
     ShowInfo watched_show;
+
+    bool isBlockedBy(const std::unordered_set<int>& parents, const std::unordered_set<int>& areas) const {
+        return (parent_area_id > 0 && parents.count(parent_area_id) != 0)
+            || (area_id > 0 && areas.count(area_id) != 0);
+    }
 };
 
 inline void from_json(const nlohmann::json& nlohmann_json_j, LiveVideoResult& nlohmann_json_t) {
@@ -170,7 +179,11 @@ inline void from_json(const nlohmann::json& nlohmann_json_j, LiveVideoResult& nl
         nlohmann_json_t.roomid = -1;
     }
     NLOHMANN_JSON_EXPAND(
-        NLOHMANN_JSON_PASTE(NLOHMANN_JSON_FROM, uid, title, uname, online, cover, area_name, watched_show));
+        NLOHMANN_JSON_PASTE(NLOHMANN_JSON_FROM, uid, title, uname, online, cover, area_name,
+                            area_id, parent_area_id, parent_area_name, watched_show));
+    if (nlohmann_json_j.contains("parent_id") && !nlohmann_json_j.at("parent_id").is_null()) {
+        nlohmann_json_j.at("parent_id").get_to(nlohmann_json_t.parent_area_id);
+    }
 }
 
 typedef std::vector<LiveVideoResult> LiveVideoListResult;
@@ -232,6 +245,9 @@ public:
     std::string name;
     LiveSubAreaListResult area_list;
 };
+inline void to_json(nlohmann::json& nlohmann_json_j, const LiveFullAreaResult& nlohmann_json_t) {
+    NLOHMANN_JSON_EXPAND(NLOHMANN_JSON_PASTE(NLOHMANN_JSON_TO, id, name, area_list));
+}
 inline void from_json(const nlohmann::json& nlohmann_json_j, LiveFullAreaResult& nlohmann_json_t) {
     if (nlohmann_json_j.at("area_list").is_array()) {
         nlohmann_json_j.at("area_list").get_to(nlohmann_json_t.area_list);

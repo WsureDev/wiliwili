@@ -90,6 +90,9 @@ public:
         session->SetHeader(bilibili::HTTP::HEADERS);
         session->SetProxies(bilibili::HTTP::PROXIES);
         session->SetVerifySsl(bilibili::HTTP::VERIFY);
+#ifdef ANDROID
+        session->SetSslOptions(cpr::Ssl(cpr::ssl::CaPath{"/system/etc/security/cacerts/"}));
+#endif
         return session;
     }
 

@@ -1,0 +1,16 @@
+<brls:Box
+        width="auto" height="auto" axis="column" grow="1"
+        paddingLeft="@style/brls/tab_frame/content_padding_sides"
+        paddingRight="@style/brls/tab_frame/content_padding_sides"
+        paddingTop="10" paddingBottom="10">
+    <brls:BooleanCell id="filter/ads"/>
+    <brls:Header title="直播分区屏蔽" marginTop="15"/>
+    <brls:Label text="勾选后从直播推荐中隐藏，屏蔽大区包含全部子分区。修改后刷新推荐页生效。"
+                fontSize="16" marginBottom="10"/>
+    <brls:DetailCell id="filter/refresh" title="重新获取分区列表"/>
+    <brls:Label id="filter/status" text="尚未获取直播分区" fontSize="16" marginTop="10" marginBottom="10"/>
+    <SelectorCell id="filter/parent"/>
+    <brls:ScrollingFrame id="filter/scroll" grow="1" minHeight="240" scrollingBehavior="centered">
+        <brls:Box id="filter/areas" width="auto" height="auto" axis="column"/>
+    </brls:ScrollingFrame>
+</brls:Box>

@@ -8,6 +8,7 @@
 #include <vector>
 #include <string>
 #include <cstdlib>
+#include <memory>
 #include <fmt/format.h>
 #include <borealis/core/geometry.hpp>
 #include <borealis/core/singleton.hpp>
@@ -58,6 +59,9 @@ struct GLShader {
 #endif
 
 #include "utils/event_helper.hpp"
+#ifdef ANDROID
+#include "utils/android_video.hpp"
+#endif
 
 #ifdef MPV_BUNDLE_DLL
 #include <MemoryModule.h>
@@ -155,6 +159,8 @@ public:
     int64_t getVolume() const;
 
     bool isValid();
+
+    bool usesNativeVideoSurface() const;
 
     // todo: remove these sync function
     std::string getString(const std::string &key);
@@ -370,6 +376,8 @@ public:
     inline static std::string PLAYER_HWDEC_METHOD = "vita-copy";
 #elif defined(PS4)
     inline static std::string PLAYER_HWDEC_METHOD = "no";
+#elif defined(ANDROID)
+    inline static std::string PLAYER_HWDEC_METHOD = "mediacodec-copy";
 #else
     inline static std::string PLAYER_HWDEC_METHOD = "auto-safe";
 #endif
@@ -399,6 +407,10 @@ public:
     inline static double VIDEO_GAMMA      = 0;
 
 private:
+#ifdef ANDROID
+    std::unique_ptr<AndroidVideoSurface> androidSurface;
+    bool surfaceRestartPending = false;
+#endif
     mpv_handle *mpv                 = nullptr;
     mpv_render_context *mpv_context = nullptr;
     brls::Rect rect                 = {0, 0, 1920, 1080};

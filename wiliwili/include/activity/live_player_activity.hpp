@@ -99,6 +99,13 @@ public:
     ~LiveActivity() override;
 
 private:
+    void requestPlayback(bool refresh = false);
+    bool playNextSource();
+    void cancelPlaybackRetry();
+    size_t nextSource = 0;
+    bool waitingForSources = false;
+    bool refreshedSources = false;
+
     // 关注/取关主播
     void follow_anchor(bool follow);
 
